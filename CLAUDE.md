@@ -4,7 +4,7 @@
 
 ## このアプリ
 
-- 先生だけが使う、中学理科の学習分析の画面。理科クエスト（`Rika_app`）と授業ログ（`jugyo-log`）が同じ Firebase に残した記録を**読むだけ**で、生徒の理解度を出す。
+- 先生だけが使う、中学理科の学習分析の画面。理科クエスト（`Rika_app`）と授業ログ（`jugyo-log`）が同じ Firebase に残した記録を**読むだけ**で、生徒の理解度を出す。書くのは `analytics/`（マップの直しと、AI の案）だけ。
 - 要件と設計: `docs/superpowers/specs/`。計画: `docs/superpowers/plans/`。
 - ビルドなしの HTML・CSS・JavaScript（ES modules）。外のパッケージ・CDN は入れない。テストは `npm test`（`node --test`）。
 
@@ -21,7 +21,8 @@
 - 原因を言い切らない。出すのは「再確認の候補」。
 - 数値（重み・境目・日数・間隔）は `js/config.js` だけに置く。
 - localStorage の `jugyolog:auth` は読むだけ。書かない・消さない。
-- 通信先は、授業ログの Firebase と Firebase のログインだけ。
+- 通信先は、授業ログの Firebase と Firebase のログイン、それに `js/ai-config.js` の `url`（先生の AI の中つぎ。空なら通信しない）だけ。
+- AI（第 2 弾）: 送るのは先生が小窓で「送る」を押したときだけ。氏名・クラス名・出席番号・生徒 ID を送らない。AI の文は「AI の案」として `textContent` で出す。鍵（API キー）は Worker のシークレットだけに置き、コード・文書・チャットに書かない。`worker/ai-worker.js` を変えたら、先生に貼り直しをお願いする。
 - コード・テスト・ダミーデータに本物の生徒のデータを入れない（このリポジトリは公開）。
 - 理解度の点は保存しない（開くたびに元のデータから計算する）。
 
