@@ -47,11 +47,13 @@ export function render(root, ctx) {
     const unit = root.querySelector('#unit');
     setOptions(year, state.years.map(y => [y, y + '年度']));
     setOptions(group, classesOfYear(state.index, state.year).map(([id, c]) => [id, c.name]));
-    year.value = state.year;
-    group.value = state.classId;
-    unit.value = state.unitId;
+    if (!state.refreshing) {
+      year.value = state.year;
+      group.value = state.classId;
+      unit.value = state.unitId;
+    }
     const button = root.querySelector('.controls button');
-    button.disabled = year.disabled = group.disabled = state.refreshing;
+    button.disabled = state.refreshing;
     button.textContent = state.refreshing ? '読みこみ中…' : '更新';
     const loaded = time.format(state.loadedAt);
     root.querySelector('time').textContent = loaded;

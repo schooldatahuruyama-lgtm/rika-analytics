@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stackedBarParts, linePoints } from '../js/lib/charts.js';
+import { setupDom } from './helpers/dom.js';
+import { lineChart, stackedBarParts, linePoints } from '../js/lib/charts.js';
 
 test('指定の順にすきまなく並べて合計 100%', () => {
   const parts = stackedBarParts({ a: 2, b: 1, c: 4 }, ['c', 'a', 'b']);
@@ -25,4 +26,16 @@ test('折れ線は未測定の位置を空け、線ごとに改行する', () =>
   assert.equal(linePoints([null, 50, null], 80, 40), '40,20');
   assert.equal(linePoints([null], 80, 40), '');
   assert.equal(linePoints([100], 80, 40), '0,0');
+});
+
+test('折れ線と点には決まった色のクラスだけを使う', () => {
+  setupDom();
+  for (const color of ['main', 'sub', 'url(https://example.invalid)', 'constructor']) {
+    const svg = lineChart([{ values: [1, 2], color }], ['a', 'b']);
+    for (const tag of ['polyline', 'circle']) {
+      const node = svg.querySelector(tag);
+      assert.equal(node.getAttribute('class'), color === 'sub' ? 'line-sub' : 'line-main');
+      assert.ok(![...node.attrs.values()].includes('url(https://example.invalid)'));
+    }
+  }
 });

@@ -21,7 +21,7 @@ test('CONFIG の主な値', () => {
   assert.equal(CONFIG.refreshMs, 60000);
   assert.equal(CONFIG.auth.key, 'jugyolog:auth');
   assert.equal(CONFIG.auth.refreshBeforeMs, 60000);
-  assert.equal(CONFIG.cache.version, 2);
+  assert.equal(CONFIG.cache.version, 1);
   assert.equal(CONFIG.trace.maxDepth, 3);
 });
 
@@ -31,6 +31,7 @@ test('CONFIG の分析まわりの値', () => {
   assert.deepEqual(CONFIG.selfEval, { min: 1, max: 4 });
   assert.deepEqual(CONFIG.weeks, { max: 12 });
   assert.deepEqual(CONFIG.detail, { maxAnswers: 300 });
+  assert.deepEqual(CONFIG.view, { answerPageSize: 30, foldLength: 120 });
 });
 
 test('FIREBASE は授業ログと同じ公開値', () => {

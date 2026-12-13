@@ -41,6 +41,7 @@ function draw() {
   const { status, analysis, classId, unitId } = state;
   const samePage = previous?.hash === location.hash && previous.status === status
     && previous.classId === classId && previous.unitId === unitId;
+  const focusKey = document.activeElement?.dataset.focusKey;
   const top = window.scrollY;
   const main = shell.render(root, ctx);
   if (samePage && previous.analysis === analysis && status === 'ready') return;
@@ -49,6 +50,10 @@ function draw() {
   if (status === 'ready') views[route.name].render(main, ctx);
   else login.render(main, ctx);
   previous = { hash: location.hash, status, classId, unitId, analysis };
+  if (focusKey) {
+    const target = [...root.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focusKey);
+    target?.focus({ preventScroll: true });
+  }
   window.scrollTo(0, samePage ? top : 0);
 }
 

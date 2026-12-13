@@ -79,3 +79,36 @@ test('練習データは何度作っても収録版と同じで 400000 バイト
   assert.ok(text === file);
   assert.ok(buildDemoFileText() === file);
 });
+
+test('各組に確認・復習と不正解後の類題があり、正答率に差が出る', async () => {
+  const source = createDemoSource({ now });
+  const index = await source.loadIndex();
+  for (const [id, unitId] of Object.entries(index.classUnit)) {
+    const classData = await source.loadClass(id);
+    const phases = new Set();
+    const extra = new Set();
+    for (const { entries } of Object.values(classData.logs)) {
+      const counts = new Map();
+      for (const [i, e] of entries.entries()) {
+        phases.add(e.phase);
+        if (e.phase !== 'retry') {
+          const n = (counts.get(e.conceptId) ?? 0) + 1;
+          counts.set(e.conceptId, n);
+          if (n > 4) extra.add(e.phase);
+          continue;
+        }
+        const prev = entries[i - 1];
+        assert.equal(prev.correct, false);
+        assert.equal(prev.conceptId, e.conceptId);
+        assert.equal(PROBLEMS[e.problemId].c, unitId + '/' + e.conceptId);
+        assert.notEqual(prev.problemId, e.problemId);
+        assert.match(e.problemId, /-r\d+$/);
+        assert.ok(e.at > prev.at);
+      }
+    }
+    assert.deepEqual(phases, new Set(['main', 'check', 'review', 'retry']));
+    assert.deepEqual(extra, new Set(['check', 'review']));
+    const { overview } = analyze({ classData, index, unitId, now: now() });
+    assert.notEqual(overview.rate, overview.firstTryRate);
+  }
+});

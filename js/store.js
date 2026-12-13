@@ -40,7 +40,7 @@ function emptyState() {
 export function createStore({ source, analyze, config = CONFIG, now, setInterval, clearInterval }) {
   const state = emptyState();
   const listeners = new Set();
-  let timer, busy = false;
+  let timer, busy = false, pending, pendingUnit;
 
   function subscribe(fn) {
     listeners.add(fn);
@@ -54,46 +54,71 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
 
   function selectUnit(unitId) {
     if (!state.classData || !unitById(unitId)) return;
+    if (busy) {
+      pendingUnit = unitId;
+      return;
+    }
     const { index, classData } = state;
     update({ unitId, analysis: analyze({ index, classData, unitId, now: now(), config }) });
   }
 
-  async function load(yearWanted, classWanted, refreshIndex) {
-    if (busy) return;
+  async function load(yearWanted, classWanted, refreshIndex, index = state.index) {
+    if (busy) {
+      if (!refreshIndex) pending = { yearWanted, classWanted };
+      return;
+    }
     busy = true;
     const ready = state.status === 'ready';
     update(ready ? { refreshing: true } : { status: 'loading', error: null });
-    let changes;
+    let changes, readingIndex = refreshIndex;
     try {
-      const index = refreshIndex ? await source.loadIndex() : state.index;
+      if (refreshIndex) index = await source.loadIndex();
+      readingIndex = false;
       const years = [...new Set(Object.values(index.classes).map(c => Number(c.year)))].sort((a, b) => b - a);
       const year = years.includes(yearWanted) ? yearWanted : years[0];
       const classes = classesOfYear(index, year);
       if (!classes.length) throw new Error('no-classes');
       const classId = classes.find(([id]) => id === classWanted)?.[0] ?? classes[0][0];
       const classData = await source.loadClass(classId);
-      const unitId = classId === state.classId ? state.unitId : initialUnit(index, classId, classData, config);
-      const time = now();
-      const analysis = analyze({ index, classData, unitId, now: time, config });
-      changes = {
-        status: 'ready', index, years, year, classId, unitId, classData, analysis,
-        loadedAt: classData.loadedAt ?? time, notices: [], error: null
-      };
+      if (!pending) {
+        const unitId = pendingUnit ?? (classId === state.classId ? state.unitId : initialUnit(index, classId, classData, config));
+        const time = now();
+        const analysis = analyze({ index, classData, unitId, now: time, config });
+        changes = {
+          status: 'ready', index, years, year, classId, unitId, classData, analysis,
+          loadedAt: classData.loadedAt ?? time, notices: [], error: null
+        };
+      }
     } catch (e) {
-      if (['signed-out', 'expired', 'not-teacher'].includes(e.kind)) {
-        changes = { ...emptyState(), status: e.kind === 'not-teacher' ? e.kind : 'signed-out' };
-        if (source.clearLocal) await source.clearLocal().catch(() => {});
+      const kind = readingIndex && e.kind === 'denied' ? 'not-teacher' : e.kind;
+      if (['signed-out', 'expired', 'not-teacher'].includes(kind)) {
+        index = null;
+        const status = kind === 'not-teacher' ? 'not-teacher' : 'signed-out';
+        update({ ...emptyState(), status });
+        try {
+          await source.clearLocal?.();
+        } catch {
+          update({ notices: ['この端末に取り置いた記録を消せませんでした。ブラウザの設定から、このサイトのデータを消してください。'] });
+        }
+      } else if (e.kind === 'denied') {
+        update({ ...emptyState(), status: 'error', error: 'このクラスの記録を読む許可がありません。' });
       } else if (e.message === 'no-classes') {
+        pending = null;
         changes = { ...emptyState(), status: 'error', error: 'クラスがありません' };
       } else if (ready) {
         changes = { notices: ['読みこめなかったため、前の結果を出しています。'] };
       } else {
         changes = { status: 'error', error: 'データを読みこめませんでした。通信や授業ログのログインを確かめてください。' };
       }
-    } finally {
-      busy = false;
-      update({ ...changes, refreshing: false });
     }
+    busy = false;
+    if (pending && index) {
+      const next = pending;
+      pending = null;
+      return load(next.yearWanted, next.classWanted, false, index);
+    }
+    pending = pendingUnit = null;
+    if (changes) update({ ...changes, refreshing: false });
   }
 
   const refresh = () => load(state.year, state.classId, true);

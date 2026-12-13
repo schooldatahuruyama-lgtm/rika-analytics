@@ -110,3 +110,76 @@ test('更新時にログアウトが分かったら前のクラスを残さな�
   assert.equal(state.analysis, null);
   assert.equal(state.classData, null);
 });
+
+test('A → B → C は重ねずに読み、B を表示せず最後の単元を使う', async () => {
+  const { store, source, state, reads } = setup();
+  (await source.loadIndex()).classes.c = { year: 2026, name: '2年11組' };
+  await store.start();
+  const shown = [];
+  store.subscribe(s => shown.push(s.classId));
+  const first = store.selectClass('b');
+  store.selectYear(2025);
+  store.selectClass('c');
+  store.selectUnit('force');
+  assert.deepEqual(reads, ['a', 'b']);
+  await first;
+  assert.deepEqual(reads, ['a', 'b', 'c']);
+  assert.ok(!shown.includes('b'));
+  assert.deepEqual([state.classId, state.analysis.unitId], ['c', 'force']);
+});
+
+test('自動更新中も最後のクラスや年度の選択を受け付ける', async () => {
+  const { store, state } = setup();
+  await store.start();
+  const refresh = store.refresh();
+  store.selectClass('b');
+  await refresh;
+  assert.equal(state.classId, 'b');
+  const next = store.refresh();
+  store.selectYear(2025);
+  await next;
+  assert.equal(state.classId, 'old');
+});
+
+for (const method of ['loadIndex', 'loadClass']) {
+  test(method + ' の拒否で前の分析を隠す', async () => {
+    const { store, source, state } = setup();
+    await store.start();
+    source[method] = async () => { throw new SourceError('denied'); };
+    await store.refresh();
+    assert.equal(state.status, method === 'loadIndex' ? 'not-teacher' : 'error');
+    assert.equal(state.analysis, null);
+    assert.equal(state.classData, null);
+    if (method === 'loadClass') assert.equal(state.error, 'このクラスの記録を読む許可がありません。');
+  });
+}
+
+test('ログアウト時は消去前に分析を隠し、消去失敗を知らせる', async () => {
+  const { store, source, state } = setup();
+  await store.start();
+  let hidden;
+  source.loadIndex = async () => { throw new SourceError('signed-out'); };
+  source.clearLocal = async () => {
+    hidden = state.status === 'signed-out' && !state.analysis && !state.classData;
+    throw new SourceError('local');
+  };
+  await store.refresh();
+  assert.equal(hidden, true);
+  assert.deepEqual(state.notices, ['この端末に取り置いた記録を消せませんでした。ブラウザの設定から、このサイトのデータを消してください。']);
+});
+
+test('クラスの拒否後に次の選択が待っていても前の分析を残さない', async () => {
+  const { store, state, source } = setup();
+  await store.start();
+  let hidden;
+  source.loadClass = async id => {
+    if (id === 'a') throw new SourceError('denied');
+    hidden = !state.analysis && !state.classData;
+    return { classId: id };
+  };
+  const loading = store.refresh();
+  store.selectClass('b');
+  await loading;
+  assert.equal(hidden, true);
+  assert.equal(state.classId, 'b');
+});

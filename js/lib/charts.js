@@ -43,13 +43,16 @@ export function lineChart(series, labels) {
   const width = 600, height = 180;
   const svg = el('svg', { class: 'line-chart', viewBox: '-24 -12 648 224', role: 'img',
     'aria-label': rows.map(r => (r.label ?? '') + labels.map((l, i) => l + ' ' + (r.values[i] ?? '未測定')).join('、')).join('。') });
-  for (const { values, color = 'currentColor' } of rows) {
+  for (const { values, color } of rows) {
+    const name = color === 'sub' || stageInfo(color) ? color : 'main';
+    const paint = name === 'main' ? 'currentColor' : name === 'sub' ? 'var(--stage-none)' : 'var(--stage-' + name + ')';
+    const lineClass = 'line-' + name;
     for (const points of linePoints(values, width, height).split('\n')) {
       if (!points) continue;
-      svg.append(el('polyline', { points, stroke: color, fill: 'none' }));
+      svg.append(el('polyline', { points, class: lineClass, stroke: paint, fill: 'none' }));
       for (const pair of points.split(' ')) {
         const [cx, cy] = pair.split(',');
-        svg.append(el('circle', { cx, cy, r: 3, fill: color }));
+        svg.append(el('circle', { cx, cy, r: 3, class: lineClass, fill: paint }));
       }
     }
   }
@@ -59,10 +62,10 @@ export function lineChart(series, labels) {
   return svg;
 }
 
-export function stageCell(result, { onClick, title } = {}) {
+export function stageCell(result, { onClick, title, focusKey } = {}) {
   const stage = stageInfo(result.stage);
   const label = [title, stage.label].filter(Boolean).join('　');
   return el(onClick ? 'button' : 'span', {
-    class: 'stage-cell stage-' + stage.id, title: label, 'aria-label': label, onClick
+    'data-focus-key': focusKey, class: 'stage-cell stage-' + stage.id, title: label, 'aria-label': label, onClick
   }, stage.mark);
 }

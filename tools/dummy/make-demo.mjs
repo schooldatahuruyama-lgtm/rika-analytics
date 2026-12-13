@@ -3,6 +3,7 @@
 import { pathToFileURL } from 'node:url';
 import { writeFile } from 'node:fs/promises';
 import { conceptsOfUnit, unitById } from '../../js/map-data.js';
+import { CONFIG } from '../../js/config.js';
 import { PROBLEMS } from '../../js/problem-data.js';
 
 const baseDate = '2026-12-11';
@@ -62,19 +63,37 @@ export function buildDemoFileText() {
 
   function makeLog(sid, number, groups) {
     const h = [];
-    for (const [i, { conceptId, ids }] of groups.entries()) {
+    const { retryRate, retryCorrectRate, retryDelayMs, extraRate, extraDelayMs } = CONFIG.demo;
+    for (const [i, { conceptId, ids, retryPool, checks }] of groups.entries()) {
       const start = 39 - Math.round(i * 24 / (groups.length - 1));
       const days = number === 3 ? [3, 2, 1, 0] : [start, start - 1, start - 8, start - 15];
-      for (const [j, correct] of answers(number, i).entries()) {
-        const problemId = ids[j % ids.length];
-        h.push({
-          eid: sid + '-' + h.length, at: new Date(base - days[j] * day + i * 60000).toISOString(),
-          sessionId: sid + '-' + days[j], attempt: 1, stageId: problemId.split('-').slice(0, -1).join('-'),
-          problemId, conceptId, correct, phase: j < 2 ? 'main' : 'review'
-        });
+      const results = answers(number, i);
+      const phases = ['main', 'main', 'review', 'review'];
+      if (results.length === days.length && random() < extraRate) {
+        phases.push(i % 2 ? 'check' : 'review');
+        results.push(results.at(-1));
+      }
+      for (const [j, correct] of results.entries()) {
+        const unknown = sid === 's99-009' && !h.length;
+        const phase = phases[j];
+        const pool = phase === 'check' ? checks : ids;
+        const problemId = pool[j % pool.length];
+        const ago = days[j] ?? days.at(-1);
+        const at = base - ago * day + i * 60000 + (j === days.length ? extraDelayMs : 0);
+        const entry = {
+          eid: sid + '-' + h.length, at: new Date(at).toISOString(),
+          sessionId: sid + '-' + ago, attempt: 1, stageId: phase === 'review' ? '' : problemId.split('-').slice(0, -1).join('-'),
+          problemId, conceptId: unknown ? 'demo-extra' : conceptId, correct, phase
+        };
+        h.push(entry);
+        if (!correct && !unknown && random() < retryRate) {
+          h.push({
+            ...entry, eid: sid + '-' + h.length, at: new Date(at + retryDelayMs).toISOString(),
+            problemId: retryPool[j % retryPool.length], correct: random() < retryCorrectRate, phase: 'retry'
+          });
+        }
       }
     }
-    if (sid === 's99-009') h[0].conceptId = 'demo-extra';
     const texts = [JSON.stringify({ h, x: [] })];
     if (sid === 's99-008') texts.push('{');
     return texts;
@@ -85,10 +104,13 @@ export function buildDemoFileText() {
     index.classes[classId] = { year, name };
     index.units[unitId] = { year, name: unitById(unitId).title, order: 1 };
     index.classUnit[classId] = unitId;
-    const groups = conceptsOfUnit(unitId).map(c => ({
-      conceptId: c.conceptId,
-      ids: Object.keys(PROBLEMS).filter(id => PROBLEMS[id].c === c.key && !id.includes('-w'))
-    }));
+    const groups = conceptsOfUnit(unitId).map(c => {
+      const ids = Object.keys(PROBLEMS).filter(id => PROBLEMS[id].c === c.key);
+      return {
+        conceptId: c.conceptId, ids: ids.filter(id => /-p\d+$/.test(id)),
+        retryPool: ids.filter(id => /-r\d+$/.test(id)), checks: ids.filter(id => /-k\d+$/.test(id))
+      };
+    });
     const lessons = makeLessons(unitId, unitId === 'light');
     const members = {}, uids = {}, records = {}, logs = {};
     for (let number = 1; number <= count; number++) {

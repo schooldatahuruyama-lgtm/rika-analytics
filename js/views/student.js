@@ -55,7 +55,7 @@ function trace(a, sid) {
 
 function answersTable(answers, shown) {
   const body = el('tbody');
-  const pageSize = CONFIG.view?.answerPageSize ?? answers.length;
+  const pageSize = CONFIG.view.answerPageSize;
   const more = el('button', { onClick: () => appendRows(pageSize) }, 'もっと見る');
   function appendRows(count) {
     const start = body.childElementCount;
@@ -75,7 +75,7 @@ function answersTable(answers, shown) {
 function note(label, value) {
   const text = el('div', { class: 'note' });
   text.textContent = value || '—';
-  if (CONFIG.view?.foldLength != null && Array.from(text.textContent).length > CONFIG.view.foldLength) {
+  if (Array.from(text.textContent).length > CONFIG.view.foldLength) {
     return el('details', {}, el('summary', {}, label), text);
   }
   return el('div', {}, el('strong', {}, label), text);

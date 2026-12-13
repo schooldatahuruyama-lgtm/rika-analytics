@@ -1,4 +1,5 @@
-import { parseChunk, mergeEntries } from './log-logic.js';
+import { CONFIG } from './config.js';
+import { parseChunk, mergeEntries, toOpps } from './log-logic.js';
 
 export class SourceError extends Error {
   constructor(kind) {
@@ -66,7 +67,9 @@ export function createRepo({ net, cache, auth, now }) {
       mapWritable = false;
     }
     return {
-      classes: mapValues(classes, pick(['year', 'name'])),
+      classes: Object.fromEntries(Object.entries(table(classes))
+        .filter(([, c]) => Number.isFinite(table(c).year))
+        .map(([id, { year, name }]) => [id, { year, name: typeof name === 'string' ? name : '（名前なし）' }])),
       units: mapValues(units, pick(['year', 'name', 'order'])),
       classUnit: table(classUnit),
       cloudMap: { links: table(map.links), removed: table(map.removed), unitOf: table(map.unitOf) },
@@ -94,7 +97,7 @@ export function createRepo({ net, cache, auth, now }) {
       offline = true;
       names ??= Object.keys(cached);
     } finally {
-      if (generation === cache.generation && Object.keys(added).length) {
+      if (generation != null && Object.keys(added).length) {
         await cache.putChunks(uid, added, generation);
       }
     }
@@ -103,7 +106,7 @@ export function createRepo({ net, cache, auth, now }) {
     for (const name of names) {
       if (Object.hasOwn(cached, name)) {
         const chunk = parseText(cached[name]);
-        if (chunk.entries.length) reused = true;
+        if (offline && !reused && toOpps(chunk.entries, id => id, CONFIG).opps.length) reused = true;
         chunks.push(chunk);
       } else if (Object.hasOwn(added, name)) {
         chunks.push(parseChunk(added[name]));
@@ -116,7 +119,7 @@ export function createRepo({ net, cache, auth, now }) {
   }
 
   async function loadClass(classId) {
-    const generation = cache.generation;
+    const generation = await cache.generation();
     const [roster, lessons, records] = await Promise.all([
       net.get('members/' + classId), net.get('lessons/' + classId), net.get('records/' + classId)
     ]);
@@ -134,8 +137,8 @@ export function createRepo({ net, cache, auth, now }) {
     if (failed.length && failed.length === students.length) throw new SourceError(failed[0].error);
     const uidErrors = Object.fromEntries(failed.map(s => [s.sid, s.error]));
     const uids = Object.fromEntries(students.filter(s => !s.error).map(s => [s.sid, s.uid]));
-    if (!failed.length && generation === cache.generation) {
-      await cache.rememberClass(classId, Object.values(uids).filter(Boolean), generation);
+    if (generation != null) {
+      await cache.rememberClass(classId, Object.values(uids).filter(Boolean), generation, failed.length > 0);
     }
     const results = await Promise.all(students.map(async ({ sid, uid, error }) => {
       if (error) return { problem: `${members[sid]}番の生徒の情報を読みこめませんでした` };

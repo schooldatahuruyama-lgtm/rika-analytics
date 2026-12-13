@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setupDom } from './helpers/dom.js';
+import { analyze } from '../js/analysis.js';
+import * as home from '../js/views/home.js';
+import * as shell from '../js/views/shell.js';
+import * as login from '../js/views/login.js';
+
+const name = '<img src=x>';
+const index = { classes: { c: { year: 2026, name } }, units: { u: { name } } };
+const classData = {
+  members: { a: 1, b: 2, c: 3 }, uids: { c: 'x' }, uidErrors: { a: 'offline' },
+  lessons: { l: { unitId: 'u' } },
+  logs: { c: { bad: 1, entries: [{ conceptId: 'extra', problemId: 'p', at: '2026-01-01', correct: false }] } }
+};
+
+function render(unitId) {
+  const root = setupDom();
+  const analysis = analyze({ classData, index, unitId, now: Date.now() });
+  home.render(root, { state: { classData, analysis } });
+  return root;
+}
+
+test('解答なしの案内とヒートマップを出し、未利用と取得失敗を分ける', () => {
+  const root = render('light');
+  assert.match(root.textContent, /この単元には、まだ解答のデータがありません。/);
+  assert.ok(root.querySelector('.heatmap'));
+  const rows = root.querySelectorAll('.insight').map(n => n.textContent);
+  assert.ok(rows.includes('生徒の情報を読みこめませんでした1番'));
+  assert.ok(rows.includes('理科クエストを使っていません2番'));
+});
+
+test('教材がなくても単元によらない注意を残し、単元名は文字で出す', () => {
+  const root = render('empty');
+  for (const label of ['教材がまだありません', 'マップに無い項目', '結べない単元', name, '読めなかった記録', '理科クエストを使っていません']) {
+    assert.ok(root.textContent.includes(label), label);
+  }
+  assert.ok(!root.querySelector('img'));
+  assert.ok(!root.textContent.includes('要支援の候補'));
+  assert.equal(root.querySelectorAll('a').every(a => a.getAttribute('href').startsWith('#/')), true);
+});
+
+test('読みこみ中も年度と組を選べ、組名は文字で出す', () => {
+  const root = setupDom();
+  const state = { index, classData, status: 'ready', refreshing: true, years: [2026], year: 2026, classId: 'c', notices: [] };
+  shell.render(root, { state, store: { refresh() {} }, route: {}, source: {} });
+  assert.ok(root.querySelector('#class').textContent.includes(name));
+  assert.ok(!root.querySelector('img'));
+  assert.ok(!root.querySelector('#year').disabled && !root.querySelector('#class').disabled);
+  assert.match(root.textContent, /読みこみ中…/);
+});
+
+test('ログイン画面に消去失敗を出す', () => {
+  const root = setupDom();
+  login.render(root, { state: { status: 'signed-out', notices: ['消去失敗'] } });
+  assert.match(root.textContent, /消去失敗/);
+});
+
+test('更新時にスクロールと操作位置を戻し、小窓の閉じるボタンを保つ', async t => {
+  const root = setupDom();
+  globalThis.location = { search: '?demo=1', hash: '#/' };
+  globalThis.window = { addEventListener() {}, scrollTo(x, y) { this.scrollY = y; } };
+  let refresh;
+  t.mock.method(globalThis, 'setInterval', fn => { refresh = fn; return 1; });
+  await import('../js/main.js');
+  await new Promise(resolve => setImmediate(resolve));
+  window.scrollY = 240;
+  root.querySelector('.heatmap').scrollLeft = 60;
+  const cell = () => root.querySelector('.heatmap button');
+  cell().focus();
+  await refresh();
+  assert.ok(document.activeElement === cell());
+  assert.deepEqual(cell().options, { preventScroll: true });
+  assert.equal(window.scrollY, 240);
+  assert.equal(root.querySelector('.heatmap').scrollLeft, 60);
+  cell().events.click();
+  const close = root.querySelector('dialog button');
+  await refresh();
+  assert.ok(root.querySelector('dialog').open);
+  assert.ok(root.querySelector('dialog button') === close && document.activeElement === close);
+  close.events.click();
+  assert.ok(!root.querySelector('dialog').open);
+  assert.ok(document.activeElement === cell());
+});

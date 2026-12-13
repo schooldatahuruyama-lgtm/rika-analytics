@@ -4,6 +4,7 @@ import { createRepo, SourceError } from '../js/repo.js';
 import { NetError } from '../js/net.js';
 
 const chunk = eid => JSON.stringify({ h: [{ eid }], x: [] });
+const valid = JSON.stringify({ h: [{ at: '2026-12-01', problemId: 'p', conceptId: 'c', correct: true }] });
 const text = chunk('one');
 function setup(extra = {}, uid = 'teacher') {
   const data = {
@@ -26,12 +27,13 @@ function setup(extra = {}, uid = 'teacher') {
   };
   const chunks = { x: { old: text } };
   const remembered = [];
+  let generation = 0;
   const cache = {
-    generation: 0,
-    async rememberClass(id, ids) { remembered.push([id, ids]); return []; },
+    async generation() { return generation; },
+    async rememberClass(id, ids, started, partial) { if (started === generation) remembered.push(partial ? [id, ids, partial] : [id, ids]); return []; },
     async getChunks(id) { return { ...chunks[id] }; },
-    async putChunks(id, values) { chunks[id] = { ...chunks[id], ...values }; },
-    async clear() { this.generation++; for (const id of Object.keys(chunks)) delete chunks[id]; }
+    async putChunks(id, values, started) { if (started === generation) chunks[id] = { ...chunks[id], ...values }; },
+    async clear() { generation++; for (const id of Object.keys(chunks)) delete chunks[id]; }
   };
   const repo = createRepo({ net, cache, auth: { uid: () => uid }, now: () => 123 });
   return { repo, calls, writes, data, chunks, cache, remembered };
@@ -76,7 +78,9 @@ test('1 人の記録が拒まれても残りを読む', async () => {
 
 test('記録の通信切れは取り置き、名簿や授業の通信切れは SourceError', async () => {
   for (const path of ['rika/log/x', 'rika/log/x/next']) {
-    const c = await setup({ [path]: new NetError('offline') }).repo.loadClass('c');
+    const { repo, chunks } = setup({ [path]: new NetError('offline') });
+    chunks.x.old = valid;
+    const c = await repo.loadClass('c');
     assert.equal(c.logs.a.entries.length, 1);
     assert.deepEqual(c.problems, ['通信できないため、前に読みこんだ記録を出しています']);
   }
@@ -143,9 +147,10 @@ test('一覧を読んだあとの通信切れでは、一覧外の記録を使�
 
 test('通信切れの案内は取り置きを使えた場合だけ 1 回出す', async () => {
   const { repo, chunks } = setup({ 'rika/log/x': new NetError('offline'), 'rika/log/y': new NetError('offline') });
+  chunks.x.old = valid;
   const notice = '通信できないため、前に読みこんだ記録を出しています';
   assert.deepEqual((await repo.loadClass('c')).problems, [notice, '2番の理科クエストの記録を読みこめませんでした']);
-  chunks.y = { first: chunk('three') };
+  chunks.y = { first: valid };
   assert.deepEqual((await repo.loadClass('c')).problems, [notice]);
 });
 
@@ -168,7 +173,7 @@ test('生徒情報の失敗は uid なしと分け、組の一覧を上書きし
     assert.deepEqual(c.uidErrors, { a: kind });
     assert.deepEqual(c.problems, ['1番の生徒の情報を読みこめませんでした']);
     assert.equal(c.logs.b.entries.length, 1);
-    assert.deepEqual(remembered, []);
+    assert.deepEqual(remembered, [['c', ['y'], true]]);
   }
 });
 
@@ -209,4 +214,15 @@ test('取り置きが壊れていて出せる解答がなければ番号で知�
   const c = await repo.loadClass('c');
   assert.deepEqual(c.logs.a, { entries: [], bad: 1 });
   assert.deepEqual(c.problems, ['1番の理科クエストの記録を読みこめませんでした']);
+});
+
+test('有効な出題にならない取り置きは番号で知らせる', async () => {
+  const { repo, chunks } = setup({ 'rika/log/x': new NetError('offline') });
+  chunks.x = { old: '{"h":[{}]}' };
+  assert.deepEqual((await repo.loadClass('c')).problems, ['1番の理科クエストの記録を読みこめませんでした']);
+});
+
+test('年度が数の組だけ残し、文字以外の名前を補う', async () => {
+  const { repo } = setup({ classes: { a: null, b: 1, c: { year: '2026' }, d: { year: 2026, name: 2 } } });
+  assert.deepEqual((await repo.loadIndex()).classes, { d: { year: 2026, name: '（名前なし）' } });
 });

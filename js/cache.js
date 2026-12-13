@@ -3,9 +3,9 @@ import { CONFIG } from './config.js';
 export function createCache({ indexedDB, config = CONFIG }) {
   const { dbName, version } = config.cache;
   const storeName = 'chunks';
-  const stores = [storeName, 'classes'];
+  // 未公開のため旧版からの移行は不要。版 1 でまとめて作る。
+  const stores = [storeName, 'classes', 'meta'];
   let opening;
-  let generation = 0;
 
   function open() {
     return new Promise(resolve => {
@@ -13,7 +13,8 @@ export function createCache({ indexedDB, config = CONFIG }) {
       request.onupgradeneeded = () => {
         const db = request.result;
         for (const name of stores) {
-          if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+          const store = db.createObjectStore(name);
+          if (name === 'meta') store.put(0, 'generation');
         }
       };
       request.onerror = request.onblocked = () => resolve(null);
@@ -25,15 +26,13 @@ export function createCache({ indexedDB, config = CONFIG }) {
     });
   }
 
-  async function transact(mode, work, names = storeName, started = generation) {
+  async function transact(mode, work, names = storeName) {
     const db = indexedDB && await (opening ??= open());
     if (!db) throw new Error('local');
-    // 開くのを待つ間に消去された保存は捨てる。開始済みの書きこみは同じ store の消去より先に終わる
-    if (started != null && started !== generation) return;
     return new Promise((resolve, reject) => {
       const tx = db.transaction(names, mode);
       tx.onabort = () => reject(tx.error ?? new Error('local'));
-      const request = work(tx.objectStore(storeName), tx);
+      const request = work(tx);
       tx.oncomplete = () => resolve(request?.result);
     });
   }
@@ -48,39 +47,61 @@ export function createCache({ indexedDB, config = CONFIG }) {
   }
 
   async function getChunks(uid) {
-    return await run('readonly', store => store.get(uid)) ?? {};
+    return await run('readonly', tx => tx.objectStore(storeName).get(uid)) ?? {};
   }
 
-  // 同じトランザクションで読み足して、並行した更新を消さない
-  function putChunks(uid, chunks, started = generation) {
-    return run('readwrite', store => {
-      const request = store.get(uid);
-      request.onsuccess = () => store.put({ ...request.result, ...chunks }, uid);
-    }, storeName, started);
+  function generation() {
+    return run('readonly', tx => tx.objectStore('meta').get('generation'), 'meta');
   }
 
-  async function rememberClass(classId, uids, started = generation) {
-    return await run('readwrite', (chunks, tx) => {
-      const classes = tx.objectStore('classes');
-      const previous = classes.get(classId);
-      classes.put([...new Set(uids)], classId);
-      const all = classes.getAll();
+  // 消去と競合しないよう、世代の確認と保存を同じ書きこみで行う
+  function save(started, work) {
+    return run('readwrite', tx => {
+      const current = tx.objectStore('meta').get('generation');
       const removed = [];
-      all.onsuccess = () => {
-        const keep = new Set(all.result.flat());
-        for (const uid of previous.result ?? []) {
-          if (keep.has(uid)) continue;
-          chunks.delete(uid);
-          removed.push(uid);
-        }
+      current.onsuccess = () => {
+        if (started !== undefined && started !== current.result) return;
+        work(tx.objectStore(storeName), tx.objectStore('classes'), removed);
       };
       return { result: removed };
-    }, stores, started) ?? [];
+    }, stores);
+  }
+
+  function putChunks(uid, chunks, started) {
+    return save(started, (store, classes) => {
+      const all = classes.getAll();
+      all.onsuccess = () => {
+        if (!all.result.some(uids => uids.includes(uid))) return;
+        const request = store.get(uid);
+        request.onsuccess = () => store.put({ ...request.result, ...chunks }, uid);
+      };
+    });
+  }
+
+  async function rememberClass(classId, uids, started, partial = false) {
+    return await save(started, (chunks, classes, removed) => {
+      const previous = classes.get(classId);
+      previous.onsuccess = () => {
+        const old = previous.result ?? [];
+        classes.put([...new Set(partial ? [...old, ...uids] : uids)], classId);
+        if (partial) return;
+        const all = classes.getAll();
+        all.onsuccess = () => {
+          const keep = new Set(all.result.flat());
+          for (const uid of old) {
+            if (keep.has(uid)) continue;
+            chunks.delete(uid);
+            removed.push(uid);
+          }
+        };
+      };
+    }) ?? [];
   }
 
   function dropExcept(uids) {
     const keep = new Set(uids);
-    return run('readwrite', store => {
+    return run('readwrite', tx => {
+      const store = tx.objectStore(storeName);
       const request = store.openKeyCursor();
       request.onsuccess = () => {
         const cursor = request.result;
@@ -92,12 +113,14 @@ export function createCache({ indexedDB, config = CONFIG }) {
   }
 
   function clear() {
-    generation++;
-    return transact('readwrite', (chunks, tx) => {
-      chunks.clear();
+    return transact('readwrite', tx => {
+      const meta = tx.objectStore('meta');
+      const current = meta.get('generation');
+      current.onsuccess = () => meta.put(current.result + 1, 'generation');
+      tx.objectStore(storeName).clear();
       tx.objectStore('classes').clear();
-    }, stores, null);
+    }, stores);
   }
 
-  return { get generation() { return generation; }, getChunks, putChunks, rememberClass, dropExcept, clear };
+  return { generation, getChunks, putChunks, rememberClass, dropExcept, clear };
 }
