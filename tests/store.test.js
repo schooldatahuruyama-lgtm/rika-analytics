@@ -238,3 +238,60 @@ test('最初の描画に失敗しても他の購読先と次の更新が動く',
   assert.equal(seen[0], 'loading');
   assert.deepEqual(errors, [['TypeError']]);
 });
+
+test('一覧と途中で選んだ組の成否を分けて返す', async () => {
+  const { store, source } = setup();
+  assert.deepEqual(await store.refresh(), { indexOk: true, classOk: true });
+  source.loadIndex = async () => { throw new SourceError('offline'); };
+  const loading = store.refresh();
+  store.selectClass('b');
+  assert.deepEqual(await loading, { indexOk: false, classOk: true });
+});
+
+test('別の uid の先生確認が通信エラーでも、通信前に前の分析と名簿を消す', async () => {
+  const { store, state, source } = setup();
+  let uid = 'teacher';
+  source.uid = () => uid;
+  await store.start();
+  const order = [];
+  source.clearLocal = async () => { order.push(['clear', state.analysis, state.classData]); };
+  uid = 'other';
+  source.loadIndex = async () => { order.push('read'); throw new SourceError('offline'); };
+  await store.refresh();
+  assert.deepEqual(order, [['clear', null, null], 'read']);
+  assert.equal(state.status, 'error');
+  assert.equal(state.index, null);
+  assert.equal(state.analysis, null);
+  assert.equal(state.classData, null);
+});
+
+test('更新中のログアウト後に古い応答が届いても結果を戻さない', async () => {
+  const { store, state, source } = setup();
+  source.uid = () => 'teacher';
+  await store.start();
+  const pending = Promise.withResolvers();
+  source.loadClass = () => pending.promise;
+  const loading = store.selectClass('b');
+  source.uid = () => null;
+  source.loadIndex = async () => { throw new SourceError('signed-out'); };
+  await store.refresh();
+  pending.resolve({ classId: 'b' });
+  await loading;
+  assert.equal(state.status, 'signed-out');
+  assert.equal(state.classData, null);
+});
+
+test('取り置きの消去結果を知らせ、練習では消去しない', async () => {
+  const { store, state, source } = setup();
+  await store.start();
+  let calls = 0;
+  source.clearLocal = async () => { if (++calls > 1) throw new Error(); };
+  await store.clearLocal();
+  assert.ok(state.notices.includes('この端末に取り置いた記録を消しました。'));
+  await store.clearLocal();
+  assert.match(state.notices.join(''), /消せませんでした/);
+  source.demo = true;
+  await store.clearLocal();
+  assert.ok(state.notices.includes('練習モードでは、端末に記録を取り置いていません。'));
+  assert.equal(calls, 2);
+});

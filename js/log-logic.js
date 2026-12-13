@@ -31,6 +31,16 @@ export function mergeEntries(lists) {
   return out;
 }
 
+function parseTime(value, minYear) {
+  if (typeof value !== 'string') return NaN;
+  const match = /^((\d{4})-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match || Number(match[2]) < minYear) return NaN;
+  // 時差で日が変わる前の年月日を使い、2 月 30 日などの自動補正を見分ける
+  const date = new Date(match[1]);
+  if (!Number.isFinite(date.getTime()) || !date.toISOString().startsWith(match[1])) return NaN;
+  return Date.parse(value);
+}
+
 // 履歴 → 出題。点に使わない phase は除く（bad には数えない）。読めない記録は捨てて数える
 export function toOpps(entries, keyOfConceptId, config) {
   const opps = [];
@@ -38,7 +48,7 @@ export function toOpps(entries, keyOfConceptId, config) {
   for (const e of entries) {
     if (!isObject(e)) { bad++; continue; }
     if (config.excludedPhases.includes(e.phase)) continue;
-    const at = typeof e.at === 'string' ? Date.parse(e.at) : NaN;
+    const at = parseTime(e.at, config.log.minYear);
     if (!Number.isFinite(at) || typeof e.conceptId !== 'string' || !e.conceptId ||
         typeof e.problemId !== 'string' || !e.problemId || typeof e.correct !== 'boolean') {
       bad++;

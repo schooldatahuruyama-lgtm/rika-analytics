@@ -9,7 +9,7 @@ test('IndexedDB が無い・開けないときは取り置かない', async () =
     const cache = createCache({ indexedDB, config: CONFIG });
     await cache.putChunks('x', { old: 'A' });
     assert.deepEqual(await cache.getChunks('x'), {});
-    await cache.dropExcept([]);
+    await cache.pruneClasses([]);
     await assert.rejects(cache.clear());
   }
 });
@@ -68,13 +68,13 @@ function setup(abort = false) {
   return { cache: createCache({ indexedDB }), stores, indexedDB };
 }
 
-test('取り置きは uid ごとに読み足し、指定した uid だけ残せる', async () => {
+test('取り置きは uid ごとに読み足し、名簿に残る uid だけ残せる', async () => {
   const { cache } = setup();
   await cache.rememberClass('c', ['a', 'b']);
   await cache.putChunks('a', { first: 'A' });
   await cache.putChunks('b', { first: 'B' });
   await cache.putChunks('a', { second: 'C' });
-  await cache.dropExcept(['a']);
+  await cache.rememberClass('c', ['a']);
   assert.deepEqual(await cache.getChunks('a'), { first: 'A', second: 'C' });
   assert.deepEqual(await cache.getChunks('b'), {});
   await cache.clear();
@@ -205,4 +205,18 @@ test('開始番号を渡した名簿も消去後には戻さない', async () =>
   await createCache({ indexedDB }).clear();
   await cache.rememberClass('c', ['x'], seq);
   assert.equal(stores.get('classes').has('c'), false);
+});
+
+test('一覧から消えた組の名簿と、残る組にいない生徒の取り置きを消す', async () => {
+  const { cache, stores } = setup();
+  await cache.rememberClass('a', ['x', 'y']);
+  await cache.rememberClass('b', ['y']);
+  for (const uid of ['x', 'y']) await cache.putChunks(uid, { old: uid });
+  const net = { get: path => path === 'classes' ? { b: { year: 2026 } } : true };
+  const repo = createRepo({ cache, net, auth: { uid: () => 'teacher' } });
+  await repo.loadIndex();
+  assert.equal(stores.get('classes').has('a'), false);
+  assert.deepEqual(stores.get('classes').get('b'), ['y']);
+  assert.deepEqual(await cache.getChunks('x'), {});
+  assert.deepEqual(await cache.getChunks('y'), { old: 'y' });
 });

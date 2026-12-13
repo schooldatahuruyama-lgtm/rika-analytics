@@ -88,7 +88,7 @@ export function createRepo({ net, cache, auth, now }) {
       if (e.kind !== 'denied') throw e;
       mapWritable = false;
     }
-    return {
+    const index = {
       classes: Object.fromEntries(Object.entries(table(classes))
         .filter(([, c]) => Number.isFinite(table(c).year))
         .map(([id, { year, name }]) => [id, { year, name: typeof name === 'string' ? name : '（名前なし）' }])),
@@ -97,6 +97,12 @@ export function createRepo({ net, cache, auth, now }) {
       cloudMap: { links: table(map.links), removed: table(map.removed), unitOf: table(map.unitOf) },
       mapWritable
     };
+    try {
+      await cache.pruneClasses(Object.keys(index.classes));
+    } catch {
+      // 取り置きを整理できなくても一覧は使える
+    }
+    return index;
   }
 
   async function readLog(uid, number, generation, load) {
@@ -139,12 +145,12 @@ export function createRepo({ net, cache, auth, now }) {
     if (!offline) return { log };
     const kept = log.entries.filter(entry => cachedEntries.has(entry));
     const reused = toOpps(kept, id => id, CONFIG).opps.length > 0;
-    return { log, problem: reused ? '通信できないため、前に読みこんだ記録を出しています' : failure };
+    return reused ? { log, reused } : { log, problem: failure };
   }
 
-  async function loadClass(classId) {
+  async function loadClass(classId, { saveLocal = true } = {}) {
     const [generation, seq] = await Promise.all([cache.generation(), cache.beginLoad(classId)]);
-    const load = generation != null && seq != null ? { classId, seq } : null;
+    const load = saveLocal && generation != null && seq != null ? { classId, seq } : null;
     const [roster, lessons, records] = await required([
       net.get('members/' + classId), net.get('lessons/' + classId), net.get('records/' + classId)
     ]);
@@ -169,17 +175,23 @@ export function createRepo({ net, cache, auth, now }) {
       if (error) return { problem: `${members[sid]}番の生徒の情報を読みこめませんでした` };
       return uid ? readLog(uid, members[sid], generation, load) : {};
     }));
-    const logs = [], problems = new Set();
-    for (const [i, { log, problem }] of results.entries()) {
+    const logs = [], problems = new Set(), reusedNumbers = [];
+    let notice;
+    for (const [i, { log, problem, reused }] of results.entries()) {
       if (log) logs.push([students[i].sid, log]);
       if (problem) problems.add(problem);
+      if (reused) reusedNumbers.push(members[students[i].sid]);
+    }
+    if (reusedNumbers.length) {
+      const numbers = reusedNumbers.sort((a, b) => a - b).map(n => n + '番').join('・');
+      notice = numbers + ': 通信できないため、前に読みこんだ記録を出しています（いつの記録かは分かりません）';
     }
     const record = pick(['memo', 'learned', 'question', 'level', 'updatedAt']);
     return {
       classId, loadedAt: now(), members, uids, uidErrors,
       lessons: mapValues(lessons, pick(['date', 'title', 'unitId'])),
       records: mapValues(records, rows => mapValues(rows, record)),
-      logs: Object.fromEntries(logs), problems: [...problems]
+      logs: Object.fromEntries(logs), problems: notice ? [notice, ...problems] : [...problems]
     };
   }
 
@@ -189,7 +201,7 @@ export function createRepo({ net, cache, auth, now }) {
   }
 
   return {
-    demo: false, loadIndex: asSource(loadIndex), loadClass: asSource(loadClass),
+    demo: false, uid: () => auth.uid(), loadIndex: asSource(loadIndex), loadClass: asSource(loadClass),
     ...mapActions(write, now),
     async clearLocal() {
       try {

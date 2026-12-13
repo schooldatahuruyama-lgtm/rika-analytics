@@ -209,8 +209,15 @@ test('継承した鍵や存在しない対応先を使わない', () => {
 
 test('手順書の規則が組みこみの鍵をすべて受け付け、先生の鍵と区別する', () => {
   const doc = readFileSync(new URL('../docs/setup/rules.md', import.meta.url), 'utf8');
-  const { links, removed } = JSON.parse(doc.split('```json')[1].split('```')[0]).analytics.map;
+  const { links, removed, unitOf } = JSON.parse(doc.split('```json')[1].split('```')[0]).analytics.map;
   const pattern = group => new RegExp(group.$id['.validate'].match(/\$id\.matches\(\/(.*?)\/\)/)[1]);
+  for (const field of ['from', 'to']) {
+    const rule = links.$id[field]['.validate'];
+    const regex = new RegExp(rule.match(/matches\(\/(.*?)\/\)/)[1]);
+    for (const { key } of CONCEPTS) assert.match(key, regex);
+    for (const key of ['abc', ' ', 'a/b/c', 'a/' + 'x'.repeat(61)]) assert.doesNotMatch(key, regex);
+  }
+  assert.ok(unitOf.$unitId['.validate'].includes('$unitId.length <= 100'));
   const builtin = pattern(removed);
   const custom = pattern(links);
   for (const { id } of LINKS) {

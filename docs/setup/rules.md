@@ -20,8 +20,8 @@
         ".validate": "newData.hasChildren()",
         "$id": {
           ".validate": "$id.matches(/^c-[a-z0-9]{1,60}$/) && newData.hasChildren(['from','to','kind'])",
-          "from": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
-          "to": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
+          "from": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9-]{1,40}\\/[a-z0-9-]{1,60}$/)" },
+          "to": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9-]{1,40}\\/[a-z0-9-]{1,60}$/)" },
           "kind": { ".validate": "newData.val() === 'prereq' || newData.val() === 'related' || newData.val() === 'advanced'" },
           "by": { ".validate": "newData.isString()" },
           "updatedAt": { ".validate": "newData.isNumber()" },
@@ -34,7 +34,7 @@
       },
       "unitOf": {
         ".validate": "newData.hasChildren()",
-        "$unitId": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9-]{1,40}$/)" }
+        "$unitId": { ".validate": "$unitId.length <= 100 && newData.isString() && newData.val().matches(/^[a-z0-9-]{1,40}$/)" }
       },
       "$other": { ".validate": false }
     },
@@ -45,6 +45,8 @@
 ```
 
 `by` と `updatedAt` は任意です。`manual` も親の `analytics` と同じく先生だけが読み書きできます。手動評価のデータ形式は次の段階で決めます。
+
+実在する単元・項目かどうかは、画面の側で確かめます。
 
 ## Firebase に反映する
 

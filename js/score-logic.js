@@ -1,7 +1,9 @@
 // 理解度の計算（設計書 7 章）。数値は config から受け取る。DOM・通信・Date.now() は使わない。
 
+import { STAGES } from './config.js';
+
 const DAY = 86400000;
-const STAGE_IDS = ['applied', 'retained', 'understood', 'partial', 'none', 'unmeasured'];
+const STAGE_IDS = STAGES.map(s => s.id);
 
 // 問題ごとの難しさ。retry でない出題だけを、生徒の最初の解答で数える
 export function problemDifficulty(oppsBySid, config, now = Infinity) {
@@ -66,6 +68,7 @@ export function scoreConcept(opps, difficulty, now, config) {
     sum += w * o.value;
     wsum += w;
   }
+  if (!Number.isFinite(wsum) || wsum === 0) return { score: null, stage: 'unmeasured', evidence };
   const score = Math.round(sum / wsum * 100);
 
   let stage;

@@ -1,3 +1,4 @@
+import { scoreConcept } from '../js/score-logic.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseChunk, mergeEntries, toOpps } from '../js/log-logic.js';
@@ -77,4 +78,17 @@ test('toOpps: 古い順に並べる', () => {
     ent({ at: '2026-12-02T00:00:00Z', problemId: 'b' })
   ], key, CONFIG);
   assert.deepEqual(r.opps.map(o => o.problemId), ['a', 'b', 'c']);
+});
+
+test('実在しない日付や古すぎる日時で未測定から段階が変わらない', () => {
+  const wrong = ent({ correct: false });
+  for (const at of ['2026-02-30T00:00:00Z', '0', '0001-01-01T00:00:00Z', '2019-12-31T23:59:59Z',
+    '2026-12-01', '2026-12-01T00:00:00', '2026-12-01T24:00:00Z']) {
+    const { opps, bad } = toOpps([wrong, wrong, { ...wrong, at }], key, CONFIG);
+    assert.equal(bad, 1, at);
+    assert.equal(scoreConcept(opps, {}, Date.parse('2026-12-13'), CONFIG).stage, 'unmeasured');
+  }
+  for (const at of [new Date().toISOString(), '2020-02-29T00:00:00+09:00', '2024-02-29T23:59:59.999-03:00']) {
+    assert.equal(toOpps([ent({ at })], key, CONFIG).opps[0].at, Date.parse(at));
+  }
 });

@@ -6,7 +6,7 @@ import { createStore } from '../js/store.js';
 import { newLinkId } from '../js/map-edit-logic.js';
 
 const chunk = eid => JSON.stringify({ h: [{ eid }], x: [] });
-const valid = JSON.stringify({ h: [{ at: '2026-12-01', problemId: 'p', conceptId: 'c', correct: true }] });
+const valid = JSON.stringify({ h: [{ at: '2026-12-01T00:00:00Z', problemId: 'p', conceptId: 'c', correct: true }] });
 const text = chunk('one');
 function setup(extra = {}, uid = 'teacher') {
   const data = {
@@ -85,7 +85,7 @@ test('記録の通信切れは取り置き、名簿や授業の通信切れは S
     chunks.x.old = valid;
     const c = await repo.loadClass('c');
     assert.equal(c.logs.a.entries.length, 1);
-    assert.deepEqual(c.problems, ['通信できないため、前に読みこんだ記録を出しています']);
+    assert.deepEqual(c.problems, ['1番: 通信できないため、前に読みこんだ記録を出しています（いつの記録かは分かりません）']);
   }
   for (const path of ['members/c', 'lessons/c', 'records/c']) {
     await assert.rejects(setup({ [path]: new NetError('offline') }).repo.loadClass('c'),
@@ -150,12 +150,13 @@ test('一覧を読んだあとの通信切れでは、一覧外の記録を使�
 });
 
 test('通信切れの案内は取り置きを使えた場合だけ 1 回出す', async () => {
-  const { repo, chunks } = setup({ 'rika/log/x': new NetError('offline'), 'rika/log/y': new NetError('offline') });
+  const { repo, chunks, data } = setup({ 'rika/log/x': new NetError('offline'), 'rika/log/y': new NetError('offline') });
   chunks.x.old = valid;
-  const notice = '通信できないため、前に読みこんだ記録を出しています';
+  const notice = '1番: 通信できないため、前に読みこんだ記録を出しています（いつの記録かは分かりません）';
   assert.deepEqual((await repo.loadClass('c')).problems, [notice, '2番の理科クエストの記録を読みこめませんでした']);
   chunks.y = { first: valid };
-  assert.deepEqual((await repo.loadClass('c')).problems, [notice]);
+  data['members/c'] = { a: 10, b: 2, c: 3 };
+  assert.deepEqual((await repo.loadClass('c')).problems, ['2番・10番: 通信できないため、前に読みこんだ記録を出しています（いつの記録かは分かりません）']);
 });
 
 test('uid 変更後に通信が切れても前の記録を使わない', async () => {
@@ -282,4 +283,31 @@ test('保存先に使えない鍵・対応先には書かない', async () => {
   }
   await assert.rejects(repo.setUnitOf('u', 'unknown'), { kind: 'server' });
   assert.deepEqual(writes, []);
+});
+
+test('取り置きの整理に失敗しても一覧を返す', async () => {
+  const { repo, cache } = setup();
+  let ids;
+  cache.pruneClasses = async values => { ids = values; throw new Error(); };
+  assert.ok((await repo.loadIndex()).classes.c);
+  assert.deepEqual(ids, ['c']);
+});
+
+test('一覧の読みこみ中に取り置きを消しても、続く組の読みこみで書き戻さない', async () => {
+  const { repo, data, chunks, remembered } = setup();
+  const store = createStore({ source: repo, analyze: () => ({}), now: Date.now });
+  await store.refresh();
+  const classes = data.classes;
+  const pending = Promise.withResolvers();
+  data.classes = pending.promise;
+  const loading = store.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  await store.clearLocal();
+  remembered.length = 0;
+  pending.resolve(classes);
+  await loading;
+  assert.equal(store.state.status, 'ready');
+  assert.deepEqual(chunks, {});
+  assert.deepEqual(remembered, []);
+  assert.ok(store.state.notices.includes('この端末に取り置いた記録を消しました。'));
 });

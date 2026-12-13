@@ -162,3 +162,18 @@ test('年度の合う一覧と授業の単元を合わせ、手動から自動�
   }
   assert.deepEqual(writes, [['unitOf', 'u', 'sound'], ['unitOf', 'u', null]]);
 });
+
+test('保存後の一覧取得に失敗し、途中で選んだ別の組だけ読めても編集を止める', async () => {
+  const { root, ctx, change } = await setup();
+  ctx.state.index.classes.b = { name: '2組', year: 2026 };
+  const pending = Promise.withResolvers();
+  ctx.source.loadIndex = () => pending.promise;
+  change();
+  await tick();
+  await ctx.store.selectClass('b');
+  pending.reject(new Error());
+  await tick();
+  assert.equal(ctx.state.classId, 'b');
+  assert.match(root.textContent, /保存しましたが、新しい結果を読みこめませんでした。「更新」を押してください。/);
+  assert.equal(root.querySelector('fieldset').disabled, true);
+});

@@ -11,7 +11,7 @@ const index = { classes: { c: { year: 2026, name } }, units: { u: { name } } };
 const classData = {
   members: { a: 1, b: 2, c: 3 }, uids: { c: 'x' }, uidErrors: { a: 'offline' },
   lessons: { l: { unitId: 'u' } },
-  logs: { c: { bad: 1, entries: [{ conceptId: 'extra', problemId: 'p', at: '2026-01-01', correct: false }] } }
+  logs: { c: { bad: 1, entries: [{ conceptId: 'extra', problemId: 'p', at: '2026-01-01T00:00:00Z', correct: false }] } }
 };
 
 function render(unitId) {
@@ -81,4 +81,24 @@ test('更新時にスクロールと操作位置を戻し、小窓の閉じる�
   close.events.click();
   assert.ok(!root.querySelector('dialog').open);
   assert.ok(document.activeElement === cell());
+});
+
+test('画面下の取り置き消去は確認してから行う', t => {
+  const root = setupDom();
+  const state = { index, classData, status: 'ready', years: [2026], year: 2026, classId: 'c', notices: [] };
+  let calls = 0;
+  shell.render(root, { state, store: { clearLocal() { calls++; } }, route: {}, source: {} });
+  const button = root.querySelector('footer button');
+  assert.equal(button.dataset.focusKey, 'clear-local');
+  assert.equal(button.textContent, 'この端末のデータを消す');
+  const old = globalThis.confirm;
+  t.after(() => { globalThis.confirm = old; });
+  for (const ok of [false, true]) {
+    globalThis.confirm = message => {
+      assert.equal(message, 'この端末に取り置いた記録を消しますか？（記録そのものは消えません）');
+      return ok;
+    };
+    button.events.click();
+    assert.equal(calls, Number(ok));
+  }
 });

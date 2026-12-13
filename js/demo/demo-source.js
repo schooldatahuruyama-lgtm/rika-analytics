@@ -34,7 +34,7 @@ export function createDemoSource({ now }) {
   }
 
   return {
-    demo: true, loadClass, async loadIndex() { return structuredClone(index); },
+    demo: true, uid: () => null, loadClass, async loadIndex() { return structuredClone(index); },
     ...mapActions(write, now),
     async clearLocal() { index.cloudMap = structuredClone(DEMO.index.cloudMap); }
   };

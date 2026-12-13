@@ -121,18 +121,25 @@ export function createCache({ indexedDB, config = CONFIG }) {
     }) ?? [];
   }
 
-  function dropExcept(uids) {
-    const keep = new Set(uids);
+  function deleteExcept(store, keep, done) {
+    const request = store.openKeyCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return done?.();
+      if (!keep.has(cursor.key)) store.delete(cursor.key);
+      cursor.continue();
+    };
+  }
+
+  function pruneClasses(ids) {
     return run('readwrite', tx => {
-      const store = tx.objectStore(storeName);
-      const request = store.openKeyCursor();
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor) return;
-        if (!keep.has(cursor.key)) store.delete(cursor.key);
-        cursor.continue();
-      };
-    });
+      const classes = tx.objectStore('classes');
+      const chunks = tx.objectStore(storeName);
+      deleteExcept(classes, new Set(ids), () => {
+        const all = classes.getAll();
+        all.onsuccess = () => deleteExcept(chunks, new Set(all.result.flat()));
+      });
+    }, ['classes', storeName]);
   }
 
   function clear() {
@@ -145,5 +152,5 @@ export function createCache({ indexedDB, config = CONFIG }) {
     }, stores);
   }
 
-  return { generation, beginLoad, getChunks, putChunks, rememberClass, dropExcept, clear };
+  return { generation, beginLoad, getChunks, putChunks, rememberClass, pruneClasses, clear };
 }

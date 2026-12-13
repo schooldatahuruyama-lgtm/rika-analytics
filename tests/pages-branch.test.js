@@ -75,3 +75,13 @@ test('HEAD の公開ファイルだけを使い、作業中の変更と index �
   assert.equal(git('log', '-1', '--format=%P', 'pages'), first);
   assert.deepEqual(snapshot(), before);
 });
+
+test('別の作業フォルダで pages を開いていたら更新せずに止める', t => {
+  const { git, run } = repository(t);
+  git('worktree', 'add', '-q', '-b', 'pages', 'other');
+  const before = git('rev-parse', 'pages');
+  assert.throws(() => run(), e => e.status === 1 &&
+    e.stdout.includes('pages ブランチを開いている作業フォルダがあります。別のブランチに切り替えてから、もう一度行ってください。'));
+  assert.equal(git('rev-parse', 'pages'), before);
+  assert.equal(git('-C', 'other', 'status', '--porcelain'), '');
+});

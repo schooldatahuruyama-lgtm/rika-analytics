@@ -34,6 +34,7 @@ export const CONFIG = {
   // 前提のさかのぼり
   trace: { maxDepth: 3 },
   refreshMs: 60000,           // 画面を開いている間の更新の間隔
+  log: { minYear: 2020 },
   excludedPhases: ['warmup', 'live'], // 点に使わない出題の段階
   auth: {
     key: 'jugyolog:auth',     // 授業ログのログイン情報（読むだけ）

@@ -18,6 +18,7 @@ test('CONFIG の主な値', () => {
   assert.equal(CONFIG.score.partialFrom, 40);
   assert.equal(CONFIG.score.understoodFrom, 70);
   assert.deepEqual(CONFIG.excludedPhases, ['warmup', 'live']);
+  assert.equal(CONFIG.log.minYear, 2020);
   assert.equal(CONFIG.refreshMs, 60000);
   assert.equal(CONFIG.auth.key, 'jugyolog:auth');
   assert.equal(CONFIG.auth.refreshBeforeMs, 60000);

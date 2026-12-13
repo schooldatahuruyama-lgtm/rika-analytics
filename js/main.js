@@ -5,7 +5,7 @@ import { createCache } from './cache.js';
 import { createRepo } from './repo.js';
 import { analyze } from './analysis.js';
 import { createStore } from './store.js';
-import { parseRoute, routeHash } from './router.js';
+import { parseRoute } from './router.js';
 import { clear } from './lib/dom.js';
 import * as shell from './views/shell.js';
 import * as login from './views/login.js';
@@ -31,13 +31,12 @@ const source = await createSource();
 const store = createStore({ source, analyze, config: CONFIG, now, setInterval, clearInterval });
 const root = document.getElementById('app');
 const views = { home, student, concept, growth, map };
-const go = (name, params) => { location.hash = routeHash(name, params); };
 let previous;
 
 function draw() {
   const state = store.state;
   const route = parseRoute(location.hash);
-  const ctx = { state, store, route, go, source };
+  const ctx = { state, store, route, source };
   const { status, analysis, classId, unitId } = state;
   const sameHash = previous?.hash === location.hash;
   const samePage = sameHash && previous.status === status
@@ -70,4 +69,7 @@ function draw() {
 
 store.subscribe(draw);
 window.addEventListener('hashchange', draw);
+window.addEventListener('storage', event => {
+  if (event.key === CONFIG.auth.key) store.refresh();
+});
 store.start();

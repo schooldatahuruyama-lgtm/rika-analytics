@@ -24,7 +24,6 @@ const saved = JSON.stringify({ uid: 'u', refreshToken: 'a+b&c' });
 test('保存が無い・壊れていると signed-out', async () => {
   for (const value of [null, '{', '{}', '{"uid":"u","refreshToken":5}']) {
     const { auth, calls, writes } = setup(value);
-    assert.equal(auth.signedIn(), false);
     assert.equal(auth.uid(), null);
     await assert.rejects(auth.token(), e => e instanceof AuthError && e.kind === 'signed-out');
     assert.deepEqual([calls, writes], [[], []]);
@@ -42,7 +41,6 @@ test('取り直しを拒まれたら expired。保存は消さない', async () 
 test('期限の 60 秒前に取り直す。保存は変えない', async () => {
   const { auth, calls, writes, setTime } = setup(saved);
   assert.equal(auth.uid(), 'u');
-  assert.equal(auth.signedIn(), true);
   assert.equal(await auth.token(), 'token');
   setTime(3539999);
   assert.equal(await auth.token(), 'token');

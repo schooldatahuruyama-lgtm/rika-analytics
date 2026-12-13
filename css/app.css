@@ -16,6 +16,7 @@ nav a[aria-current] { border-color: var(--accent); font-weight: bold; }
 .demo { background: #deeff3; color: #164e61; }
 .notices:not(:empty) { background: #fff1ce; }
 main { margin: 1rem 0 3rem; }
+footer button { font-size: smaller; margin-bottom: 1rem; }
 .login a { margin-right: 1.5rem; }
 .dashboard, .summary { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
 .insight { display: grid; grid-template-columns: 15rem minmax(0, 1fr); align-items: center; border-top: 1px solid var(--border); min-height: 45px; }

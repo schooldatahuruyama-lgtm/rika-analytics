@@ -233,3 +233,12 @@ test('stageCounts: 段階ごとの数', () => {
   assert.deepEqual(r, { applied: 1, retained: 0, understood: 0, partial: 0, none: 2, unmeasured: 1 });
   assert.deepEqual(stageCounts([]), { applied: 0, retained: 0, understood: 0, partial: 0, none: 0, unmeasured: 0 });
 });
+
+test('重みの合計が 0 か有限でない場合は未測定', () => {
+  for (const hardWeight of [0, Infinity]) {
+    const config = { ...CONFIG, score: { ...CONFIG.score, hardWeight } };
+    const result = scoreConcept(Array(CONFIG.score.minOpps).fill(opp(1, false, { problemId: 'p' })), hardDiff('p'), NOW, config);
+    assert.equal(result.score, null);
+    assert.equal(result.stage, 'unmeasured');
+  }
+});

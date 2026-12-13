@@ -31,6 +31,10 @@ try {
         $saved[$key] = [Environment]::GetEnvironmentVariable($key)
         [Environment]::SetEnvironmentVariable($key, $null)
     }
+    if (@(Invoke-PagesGit worktree list --porcelain) -ccontains "branch $ref") {
+        Write-Host 'pages ブランチを開いている作業フォルダがあります。別のブランチに切り替えてから、もう一度行ってください。'
+        exit 1
+    }
     if (Invoke-PagesGit --no-optional-locks status --porcelain) {
         Write-Host "コミットしていない変更は公開に入りません"
     }

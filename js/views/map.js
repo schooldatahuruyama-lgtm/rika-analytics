@@ -135,7 +135,7 @@ export function render(root, ctx) {
   const edit = edits.get(ctx.store) ?? {};
   edits.set(ctx.store, edit);
   // クラスだけの切り替えでは、古い一覧のまま notices が空になる
-  if (edit.stale && edit.stale !== index && !ctx.state.notices?.length) {
+  if (edit.stale && edit.stale !== index) {
     edit.stale = null;
     edit.error = '';
     edit.status = '保存しました。';
@@ -174,8 +174,9 @@ export function render(root, ctx) {
           resolve();
         });
       });
-      if (ctx.state.status === 'ready') await ctx.store.refresh();
-      if (ctx.state.notices?.some(text => text.includes('読みこめなかった'))) throw new Error();
+      if (ctx.state.status !== 'ready') throw new Error();
+      const { indexOk, classOk } = await ctx.store.refresh();
+      if (!indexOk || !classOk) throw new Error();
       edit.status = '保存しました。';
     } catch {
       if (written) {

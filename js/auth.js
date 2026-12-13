@@ -68,5 +68,5 @@ export function createAuth({ storage, fetch, config = CONFIG, apiKey = FIREBASE.
     return current.pending;
   }
 
-  return { token, uid: () => read()?.uid ?? null, signedIn: () => read() !== null };
+  return { token, uid: () => read()?.uid ?? null };
 }

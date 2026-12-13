@@ -14,7 +14,7 @@ const classData = {
   lessons: { l: { date: '2026-11-20', unitId: 'u' } },
   records: { l: { a: { memo, learned: '文'.repeat(120), name: '非表示の氏名' } } },
   logs: { a: { entries: Array.from({ length: 61 }, (_, i) => ({
-    at: '2026-11-20', problemId: 'p' + i, correct: false,
+    at: '2026-11-20T00:00:00Z', problemId: 'p' + i, correct: false,
     conceptId: ['reflect-law', 'mirror-image', 'focus', 'lens-image'][i % 4]
   })) } }
 };

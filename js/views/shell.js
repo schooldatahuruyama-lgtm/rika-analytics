@@ -38,7 +38,10 @@ export function render(root, ctx) {
           .map(([name, label]) => el('a', { href: routeHash(name) }, label))))),
       el('div', { class: 'wrap' },
         source.demo && el('div', { class: 'demo' }, 'これは練習モードです。架空のデータを出しています'),
-        el('div', { class: 'notices', role: 'status' }), el('main')));
+        el('div', { class: 'notices', role: 'status' }), el('main'),
+        el('footer', {}, el('button', { 'data-focus-key': 'clear-local', onClick: () => {
+          if (confirm('この端末に取り置いた記録を消しますか？（記録そのものは消えません）')) store.clearLocal();
+        } }, 'この端末のデータを消す'))));
   }
 
   if (ready) {

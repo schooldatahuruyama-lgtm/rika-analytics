@@ -20,6 +20,10 @@ function git(...args) {
   return execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trimEnd();
 }
 
+if (git('worktree', 'list', '--porcelain').split(/\r?\n/).includes('branch ' + ref)) {
+  printLine('pages ブランチを開いている作業フォルダがあります。別のブランチに切り替えてから、もう一度行ってください。');
+  process.exit(1);
+}
 if (git('--no-optional-locks', 'status', '--porcelain')) {
   printLine('コミットしていない変更は公開に入りません');
 }
