@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyze } from '../js/analysis.js';
+import { STAGES } from '../js/config.js';
+import { PROBLEMS } from '../js/problem-data.js';
+import { createDemoSource } from '../js/demo/demo-source.js';
+import { DEMO } from '../js/demo/demo-data.js';
+
+const now = () => Date.parse('2026-12-11T12:00:00+09:00');
+
+test('練習用の 2 クラスを分析でき、すべての例がある', async () => {
+  const source = createDemoSource({ now });
+  assert.equal(DEMO.baseDate, '2026-12-11');
+  assert.equal(source.demo, true);
+  const index = await source.loadIndex();
+  assert.equal(index.mapWritable, true);
+  const cases = [];
+  for (const [classId, { name, year }] of Object.entries(index.classes)) {
+    const classData = await source.loadClass(classId);
+    const unitId = index.classUnit[classId];
+    const a = analyze({ classData, index, unitId, now: now() });
+    cases.push(a);
+    assert.equal(year, 2026);
+    assert.deepEqual([name, a.students.length], unitId === 'light' ? ['1年1組', 16] : ['2年1組', 14]);
+    assert.deepEqual(new Set(Object.values(a.cells).flatMap(row => Object.values(row).map(r => r.stage))),
+      new Set(STAGES.map(s => s.id)));
+    const evaluations = Object.values(a.selfEval);
+    for (const gap of ['over', 'under']) assert.ok(evaluations.some(e => e.gap === gap));
+    assert.ok(evaluations.some(e => e.lessons.some(l => l.learned && l.question)));
+    assert.ok(a.support.length >= 2);
+    assert.ok(a.unmeasuredMany.length >= 1);
+    for (const s of a.students) {
+      assert.match(s.sid, /^s99-\d{3}$/);
+      if (s.usesRika) assert.equal(classData.uids[s.sid], 'demo-uid-' + s.sid.slice(-3));
+    }
+    for (const log of Object.values(classData.logs)) {
+      for (const e of log.entries) assert.ok(Object.hasOwn(PROBLEMS, e.problemId));
+    }
+  }
+  assert.deepEqual(cases.map(a => a.unitId).sort(), ['electricity', 'light']);
+  assert.equal(cases.flatMap(a => a.students).filter(s => !s.usesRika).length, 1);
+  assert.equal(cases.flatMap(a => a.badLogs).reduce((n, b) => n + b.count, 0), 1);
+  assert.equal(cases.flatMap(a => a.unknownConcepts).length, 1);
+  assert.equal(cases.flatMap(a => a.unmappedLessonUnits).length, 1);
+});
+
+test('授業・振り返り・履歴を同じ日数ずらし、マップの変更はその場だけ', async () => {
+  const day = 86400000;
+  const source = createDemoSource({ now: () => now() + day });
+  const original = createDemoSource({ now });
+  const index = await source.loadIndex();
+  const id = Object.keys(index.classes)[0];
+  const before = await original.loadClass(id);
+  const after = await source.loadClass(id);
+  const first = table => Object.values(table)[0];
+  assert.equal(Date.parse(first(after.lessons).date) - Date.parse(first(before.lessons).date), day);
+  assert.equal(first(first(after.records)).updatedAt - first(first(before.records)).updatedAt, day);
+  assert.equal(Date.parse(first(after.logs).entries[0].at) - Date.parse(first(before.logs).entries[0].at), day);
+  const key = await source.saveLink({ from: 'a', to: 'b', kind: 'related' });
+  await source.removeLink('builtin', true);
+  await source.setUnitOf('u', 'light');
+  const map = (await source.loadIndex()).cloudMap;
+  assert.equal(map.links[key].by, 'teacher');
+  assert.equal(map.removed.builtin, true);
+  assert.equal(map.unitOf.u, 'light');
+  await source.removeLink(key, false);
+  await source.setUnitOf('u', null);
+  assert.deepEqual((await source.loadIndex()).cloudMap.links, {});
+  assert.deepEqual((await original.loadIndex()).cloudMap, index.cloudMap);
+});
