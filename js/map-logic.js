@@ -1,9 +1,11 @@
 // 学習内容マップの計算（DOM・通信なし）
 import { UNITS, conceptByKey } from './map-data.js';
 
+const KINDS = ['prereq', 'related', 'advanced'];
+
 // 組みこみのつながりに、先生が直した分（クラウド）を重ねる。
 // cloud = { links: { <id>: { from, to, kind } }, removed: { <組みこみの id>: true } }
-// マップに無い項目・自分自身へのもの・同じ from/to/kind の重なりは除く。
+// 種類が不正なもの・マップに無い項目・自分自身へのもの・重なり（同じ from/to/kind。related は向きを問わない）は除く。
 export function mergeLinks(builtin, cloud) {
   const removed = cloud?.removed ?? {};
   const added = Object.entries(cloud?.links ?? {}).map(([id, l]) => ({ id, from: l?.from, to: l?.to, kind: l?.kind }));
@@ -11,8 +13,9 @@ export function mergeLinks(builtin, cloud) {
   const seen = new Set();
   const candidates = [...builtin.filter(l => !removed[l.id]), ...added];
   for (const l of candidates) {
-    if (!conceptByKey(l.from) || !conceptByKey(l.to) || l.from === l.to) continue;
-    const k = l.from + '>' + l.to + ':' + l.kind;
+    if (!KINDS.includes(l.kind) || !conceptByKey(l.from) || !conceptByKey(l.to) || l.from === l.to) continue;
+    const ends = l.kind === 'related' ? [l.from, l.to].sort() : [l.from, l.to];
+    const k = ends.join('>') + ':' + l.kind;
     if (seen.has(k)) continue;
     seen.add(k);
     out.push({ id: l.id, from: l.from, to: l.to, kind: l.kind });

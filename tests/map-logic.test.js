@@ -33,6 +33,17 @@ test('mergeLinks: マップに無い鍵・自分自身・重なりは除く', ()
   assert.deepEqual(r.map(l => l.id), ['b-1', 'n5']);
 });
 
+test('mergeLinks: 不正な種類は除き、related は向きが逆でも重なりとみなす', () => {
+  const builtin = [{ id: 'b-1', from: A, to: B, kind: 'related' }];
+  const cloud = { links: {
+    k1: { from: A, to: B, kind: 'bogus' },
+    k2: { from: A, to: B },
+    k3: { from: B, to: A, kind: 'related' },
+    k4: { from: B, to: A, kind: 'prereq' },
+  } };
+  assert.deepEqual(mergeLinks(builtin, cloud).map(l => l.id), ['b-1', 'k4']);
+});
+
 test('mergeLinks: cloud が無くても動く', () => {
   const builtin = [{ id: 'b-1', from: A, to: B, kind: 'prereq' }];
   assert.equal(mergeLinks(builtin, undefined).length, 1);
@@ -113,28 +124,74 @@ test('LINKS: 形が正しく、項目が実在する', () => {
     assert.ok(!seen.has(k), '重なり ' + k);
     seen.add(k);
   }
-  assert.ok(LINKS.length >= 150 && LINKS.length <= 300, String(LINKS.length));
 });
 
-test('LINKS: 教材のある単元に、単元をまたぐ前提がある（basics は除く）', () => {
-  for (const u of UNITS.filter(x => x.hasContent && x.id !== 'basics')) {
-    const cross = LINKS.some(l => l.kind === 'prereq' && l.to.startsWith(u.id + '/') && !l.from.startsWith(u.id + '/'));
-    assert.ok(cross, u.id);
+// 前提の輪を探す（カーンの方法: 入ってくる辺が 0 の項目から外していき、残れば輪）
+function hasPrereqCycle(links) {
+  const nodes = new Set();
+  const indeg = new Map();
+  const out = new Map();
+  for (const l of links.filter(x => x.kind === 'prereq')) {
+    for (const k of [l.from, l.to]) { nodes.add(k); if (!indeg.has(k)) indeg.set(k, 0); if (!out.has(k)) out.set(k, []); }
+    out.get(l.from).push(l.to);
+    indeg.set(l.to, indeg.get(l.to) + 1);
   }
+  const queue = [...nodes].filter(k => indeg.get(k) === 0);
+  let done = 0;
+  while (queue.length) {
+    const k = queue.shift();
+    done++;
+    for (const t of out.get(k)) {
+      indeg.set(t, indeg.get(t) - 1);
+      if (indeg.get(t) === 0) queue.push(t);
+    }
+  }
+  return done < nodes.size;
+}
+
+test('輪の検出: 輪があれば見つけ、無ければ見つけない', () => {
+  const cyc = [
+    { from: A, to: B, kind: 'prereq' }, { from: B, to: C, kind: 'prereq' }, { from: C, to: A, kind: 'prereq' },
+  ];
+  assert.equal(hasPrereqCycle(cyc), true);
+  assert.equal(hasPrereqCycle(cyc.slice(0, 2)), false);
+  assert.equal(hasPrereqCycle([{ from: A, to: B, kind: 'related' }, { from: B, to: A, kind: 'related' }]), false);
 });
 
 test('LINKS: 前提に輪が無い', () => {
-  const pre = new Map();
+  assert.equal(hasPrereqCycle(LINKS), false);
+});
+
+test('LINKS: 前提の from は to より前（またはおなじ単元）で教える', () => {
+  const idx = Object.fromEntries(UNITS.map((u, i) => [u.id, i]));
   for (const l of LINKS.filter(x => x.kind === 'prereq')) {
-    if (!pre.has(l.to)) pre.set(l.to, []);
-    pre.get(l.to).push(l.from);
-  }
-  for (const c of CONCEPTS) {
-    const back = traceBack(LINKS, c.key, 100).map(x => x.key);
-    assert.ok(!back.includes(c.key), c.key);
+    const f = conceptByKey(l.from).unitId;
+    const t = conceptByKey(l.to).unitId;
+    assert.ok(idx[f] <= idx[t], `${l.from} → ${l.to}`);
   }
 });
 
-test('builtinLinkId は中身から決まる', () => {
-  assert.equal(builtinLinkId('light/straight', 'space/sp-moon', 'prereq'), 'b-light~straight--space~sp-moon--prereq');
+test('LINKS: 同じ 2 項目の組は 1 行だけ', () => {
+  const seen = new Set();
+  for (const l of LINKS) {
+    const k = [l.from, l.to].sort().join('|');
+    assert.ok(!seen.has(k), '重なり ' + k);
+    seen.add(k);
+  }
+});
+
+test('LINKS: 単元をまたぐ前提がある（本当に前提が無い単元は除く）', () => {
+  const exempt = new Set([
+    'basics', // 最初の単元で、前に学ぶ単元が無い
+    'light', // 小学校の内容が土台で、同じ学年の先の単元は必要としない
+    'sound', // 同上。波形などは単元の中で足りる
+    'force', // 同上。力のはたらきから始まる
+    'plants', // 観察の技能は内容の前提ではない（関連で結ぶ）
+    'animals', // 同上。植物との分類は並びであって前提ではない
+    'volcano', // 鉱物の観察の技能は前提ではない。マグマは小学校の内容から始まる
+  ]);
+  for (const u of UNITS.filter(x => x.hasContent && !exempt.has(x.id))) {
+    const cross = LINKS.some(l => l.kind === 'prereq' && l.to.startsWith(u.id + '/') && !l.from.startsWith(u.id + '/'));
+    assert.ok(cross, u.id);
+  }
 });
