@@ -1,0 +1,60 @@
+# 学習内容マップの保存を有効にする
+
+授業ログと同じ Firebase プロジェクト `jyugyolog` の Realtime Database を使います。作業は授業ログ側で行います。マップの変更は先生全員で共有します。
+
+## 授業ログ側で直すファイル
+
+1. `docs/setup/rules.json` の `rules` 直下に、次の JSON の `analytics` を追加します。外側の波かっこを除いた中身を `rika` と同じ階層に貼り、隣の項目との間にカンマを入れます。既存の規則は残します。
+2. `tests/rules-shape.test.js` のいちばん上の名前の一覧に `analytics` を追加します。
+3. 「規則の確認」の手順書に、下の「反映後の確認」を追加します。
+
+```json
+{
+  "analytics": {
+    ".read": "auth != null && root.child('teacherList').child(auth.uid).val() === true",
+    ".write": "auth != null && root.child('teacherList').child(auth.uid).val() === true",
+    ".validate": "newData.hasChildren()",
+    "map": {
+      ".validate": "newData.hasChildren()",
+      "links": {
+        ".validate": "newData.hasChildren()",
+        "$id": {
+          ".validate": "newData.hasChildren(['from','to','kind'])",
+          "from": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
+          "to": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
+          "kind": { ".validate": "newData.val() === 'prereq' || newData.val() === 'related' || newData.val() === 'advanced'" },
+          "by": { ".validate": "newData.isString()" },
+          "updatedAt": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      },
+      "removed": {
+        ".validate": "newData.hasChildren()",
+        "$id": { ".validate": "newData.val() === true" }
+      },
+      "unitOf": {
+        ".validate": "newData.hasChildren()",
+        "$unitId": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9-]{1,40}$/)" }
+      },
+      "$other": { ".validate": false }
+    },
+    "manual": { ".validate": true },
+    "$other": { ".validate": false }
+  }
+}
+```
+
+`by` と `updatedAt` は任意です。`manual` も親の `analytics` と同じく先生だけが読み書きできます。手動評価のデータ形式は次の段階で決めます。
+
+## Firebase に反映する
+
+1. 授業ログ側で規則のテストを実行し、成功を確認します。
+2. Firebase コンソールで `jyugyolog` を選び、Realtime Database の「ルール」を開きます。現在の規則を控え、追加前のファイルと差があれば先に確認します。
+3. 変更後の `docs/setup/rules.json` の全文を貼ります。このページの抜粋だけで全体を置き換えると、授業ログなどの規則が失われます。
+4. 変更が `analytics` の追加だけであることを確認し、ルールのシミュレーションで下記の権限と形式を確認してから「公開」を押します。
+
+## 反映後の確認
+
+- ルールのシミュレーションで、`teacherList/<uid>` が真の先生だけが `analytics/map` と `analytics/manual` を読み書きでき、生徒・未ログインでは両方とも拒否されることを確認します。
+- 先生で `analytics/map/links/test` に `{"from":"light/straight","to":"light/reflect-law","kind":"prereq"}` を書けること、空の項目名、不正な種類、余分な鍵を含めると拒否されることを確認します。`removed/test` には真偽値の `true`、`unitOf/test` には `"light"` が通り、それぞれ `false`、`"Light!"` が拒否されます。
+- 練習モードを外し、先生で理科学習分析の「学習内容マップ」を開いて「更新」を押します。「マップを直すには」で始まる注意が消え、項目を選ぶと「つながりを足す」が押せれば、規則の読み取りが反映されています。書き込みの可否はシミュレーションでも確認してください。

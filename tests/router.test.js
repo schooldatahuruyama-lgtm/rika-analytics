@@ -5,6 +5,7 @@ import { parseRoute, routeHash } from '../js/router.js';
 test('画面の住所を往復する。ID の中の / も区切りと分ける', () => {
   for (const [name, params, hash] of [
     ['home', {}, '#/'], ['map', {}, '#/map'], ['growth', {}, '#/growth'],
+    ['map', { unitId: '光', conceptId: 'a/b' }, '#/map/%E5%85%89/a%2Fb'],
     ['student', { sid: 'a/b' }, '#/student/a%2Fb'],
     ['concept', { unitId: '光', conceptId: 'a#b' }, '#/concept/%E5%85%89/a%23b']
   ]) {
