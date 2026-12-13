@@ -1,0 +1,33 @@
+:root {
+  --stage-applied: #1b5e9e;
+  --stage-retained: #2e8b57;
+  --stage-understood: #8fbf6a;
+  --stage-partial: #e8b84a;
+  --stage-none: #d2603a;
+  --stage-unmeasured: #d9d9d9;
+  --accent: #135c73;
+  --border: #dce3e7;
+  font-family: system-ui, sans-serif;
+  color: #202d36;
+  background: #f4f6f8;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, dl, dd { margin: 0; }
+h1 { font-size: 1.35rem; white-space: nowrap; }
+h2 { font-size: 1.12rem; margin-bottom: .65rem; }
+a, button, select, summary { min-width: 44px; min-height: 44px; cursor: pointer; }
+a, button { display: inline-flex; align-items: center; justify-content: center; }
+a, summary { color: var(--accent); text-underline-offset: .2em; }
+a:hover { background: #e9f4f6; }
+summary { line-height: 44px; }
+button, select { border-radius: 7px; font: inherit; padding: .4rem .75rem; }
+button { background: var(--accent); border: none; color: white; font-weight: 600; }
+button:disabled, select:disabled { opacity: .65; cursor: wait; }
+select { color: inherit; background: white; border: 1px solid #acbbc3; max-width: 100%; }
+:focus-visible { outline: 3px solid #1148aa; outline-offset: 1px; }
+section, dialog { padding: 1.25rem; background: white; border: 1px solid var(--border); border-radius: 12px; }
+dialog { color: inherit; width: min(92%, 28rem); }
+dialog::backdrop { background: #13273780; }

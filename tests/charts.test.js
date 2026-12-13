@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { stackedBarParts, linePoints } from '../js/lib/charts.js';
+
+test('指定の順にすきまなく並べて合計 100%', () => {
+  const parts = stackedBarParts({ a: 2, b: 1, c: 4 }, ['c', 'a', 'b']);
+  assert.deepEqual(parts.map(p => p.id), ['c', 'a', 'b']);
+  let x = 0;
+  for (const p of parts) {
+    assert.equal(p.x, x);
+    x += p.width;
+  }
+  assert.equal(x, 100);
+  assert.deepEqual(stackedBarParts({ a: 1, b: 3 }, ['a', 'b'])[0], { id: 'a', x: 0, width: 25 });
+});
+
+test('全員 0 のときは幅 0', () => {
+  assert.deepEqual(stackedBarParts({ a: 0 }, ['a', 'b']), [
+    { id: 'a', x: 0, width: 0 }, { id: 'b', x: 0, width: 0 }
+  ]);
+});
+
+test('折れ線は未測定の位置を空け、線ごとに改行する', () => {
+  assert.equal(linePoints([0, 50, null, 100, 25], 80, 40), '0,40 20,20\n60,0 80,30');
+  assert.equal(linePoints([null, 50, null], 80, 40), '40,20');
+  assert.equal(linePoints([null], 80, 40), '');
+  assert.equal(linePoints([100], 80, 40), '0,0');
+});
