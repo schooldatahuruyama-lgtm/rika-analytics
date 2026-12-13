@@ -42,8 +42,8 @@ function evidence(a, sid) {
 function timeline(state, sid) {
   const rows = studentTimeline(state.analysis, sid);
   return el('section', {}, el('h2', {}, '単元の点の移り変わり'),
-    rows.some(r => r.score != null) ? lineChart(rows.map(r => r.score),
-      rows.map(r => weekLabel(r.end))) : 'まだ測定できていません',
+    rows.some(r => r.score != null) ? el('div', { class: 'chart-scroll' },
+      lineChart(rows.map(r => r.score), rows.map(r => weekLabel(r.end)))) : 'まだ測定できていません',
     el('div', { class: 'legend' }, rows.map(r => el('span', {}, weekLabel(r.end) + '　' + points(r.score)))));
 }
 

@@ -66,6 +66,13 @@ test('別単元の項目でもデータ不足と未理解を分け、つなが�
   assert.ok(root.querySelectorAll('a').every(n => n.dataset.focusKey));
 });
 
+test('生徒と成長の画面で折れ線グラフだけを横に動かせるように包む', () => {
+  for (const root of [render(student, { sid: 'a' }), render(growth)]) {
+    assert.ok(root.querySelector('.chart-scroll .line-chart'));
+    assert.ok(!root.querySelector('.chart-scroll .legend'));
+  }
+});
+
 test('成長と定着に週の人数と測定ずみの人数を出す', () => {
   const root = render(growth);
   assert.match(root.querySelector('.week small').textContent, /未測定 12 人/);

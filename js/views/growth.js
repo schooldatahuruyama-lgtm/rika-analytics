@@ -28,7 +28,7 @@ export function render(root, ctx) {
   const labels = a.weeks.map(w => weekLabel(w.end));
   root.replaceChildren(el('div', { class: 'dashboard' },
     el('section', {}, el('h2', {}, '週ごとのクラスの平均点'),
-      lineChart(a.weeks.map(w => w.avg), labels)),
+      el('div', { class: 'chart-scroll' }, lineChart(a.weeks.map(w => w.avg), labels))),
     el('section', {}, el('h2', {}, '週ごとの段階の人数'),
       el('p', {}, '各生徒を学習項目ごとに数えた延べ人数です。'),
       el('div', { class: 'legend' }, STAGES.map(s => el('span', {}, stageCell({ stage: s.id }), s.label))),
