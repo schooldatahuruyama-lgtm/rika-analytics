@@ -60,23 +60,20 @@ test('空のクラス: 例外なし・rate は null', () => {
 });
 
 test('教材の無い単元・知らない単元', () => {
-  const a = run1(base(), 'basics-none-test');
+  const a = run1(sample(), 'no-such-unit');
   assert.equal(a.unit, null);
   assert.deepEqual(a.concepts, []);
-  // hasContent が false の単元（マップにあれば）
+  assert.deepEqual(a.support, []);
+  assert.deepEqual(a.unmeasuredMany, []);
+  assert.deepEqual(a.weeks, []);
+  assert.deepEqual(a.weak, []);
+  assert.deepEqual(a.distribution, {});
+  assert.deepEqual(a.selfEval, {});
+  assert.deepEqual(a.overview, { rate: null, firstTryRate: null, measured: 0, total: 6 });
   const b = run1(base(), 'light');
   assert.equal(b.unit.hasContent, true);
   assert.equal(b.concepts.length, 8);
   assert.equal(b.students.map(s => s.label).join(), '1番,2番,3番,4番,5番,6番');
-});
-
-test('hasContent が false の単元は項目 0 個', async () => {
-  const { UNITS } = await import('../js/map-data.js');
-  const empty = UNITS.find(u => !u.hasContent);
-  if (!empty) return; // 今の教材には無い
-  const a = run1(base(), empty.id);
-  assert.equal(a.unit.hasContent, false);
-  assert.deepEqual(a.concepts, []);
 });
 
 test('未理解 2 項目の生徒は support に入り、理由の文が合う', () => {
@@ -84,6 +81,14 @@ test('未理解 2 項目の生徒は support に入り、理由の文が合う',
   const s1 = a.support.find(s => s.sid === 's1');
   assert.deepEqual(s1.reasons, ['未理解の項目が 2 つあります']);
   assert.equal(s1.label, '1番');
+  assert.ok(!a.unmeasuredMany.some(s => s.sid === 's1'));
+});
+
+test('未理解 2 項目なら未測定が半分以上でも support に入り、unmeasuredMany には入らない', () => {
+  const cd = base();
+  cd.logs.s1 = logs(run('reflect-law', [false, false, false]), run('mirror-image', [false, false, false]));
+  const a = run1(cd); // 8 項目中 6 が未測定
+  assert.deepEqual(a.support.find(s => s.sid === 's1').reasons, ['未理解の項目が 2 つあります']);
   assert.ok(!a.unmeasuredMany.some(s => s.sid === 's1'));
 });
 
@@ -139,6 +144,21 @@ test('点の下がりと自己評価の続けて低い回', () => {
   assert.ok(!run1(cd).support.find(s => s.sid === 's1').reasons.includes('自己評価が 2 回続けて低くなっています'));
 });
 
+test('uids が null の生徒は記録があっても使わない', () => {
+  const cd = sample();
+  const without = run1(cd);
+  cd.logs.s3 = { entries: run('straight', [true, true, true, true, true], 1), bad: 4 };
+  cd.logs.s3.entries.push({ at: 'x' });
+  const a = run1(cd);
+  assert.ok(Object.values(a.cells.s3).every(r => r.stage === 'unmeasured'));
+  assert.deepEqual(a.all.s3, {});
+  assert.equal(a.overview.measured, without.overview.measured);
+  assert.equal(a.overview.rate, without.overview.rate);
+  assert.deepEqual(a.problems, without.problems);
+  assert.deepEqual(a.badLogs, without.badLogs);
+  assert.deepEqual(studentDetail(a, cd, 's3'), { answers: [] });
+});
+
 test('uids が null → usesRika false・全項目未測定', () => {
   const a = run1(sample());
   assert.equal(a.students.find(s => s.sid === 's3').usesRika, false);
@@ -171,6 +191,23 @@ test('前提が未測定の項目が trace に depth 1 で出る', () => {
   ]);
 });
 
+test('weeks: 日曜 23:59:59 と月曜 0:00 は別の週', () => {
+  const cd = base();
+  const sun = new Date(2026, 10, 29, 23, 59, 59).getTime(); // 2026-11-29（日）
+  const mon = new Date(2026, 10, 30, 0, 0, 0).getTime();
+  const mk = (at, i, c = 'straight') => ({ eid: 'w' + i, at: new Date(at).toISOString(), problemId: 'p' + i, conceptId: c, correct: true, phase: 'main' });
+  cd.logs.s1 = { entries: [mk(sun, 0), mk(sun, 1), mk(sun, 2), mk(mon, 3, 'reflect-law'), mk(mon, 4, 'reflect-law'), mk(mon, 5, 'reflect-law')], bad: 0 };
+  const a = run1(cd);
+  assert.equal(a.weeks.length, 3); // 11/29 の週・12/6 の週・12/13 の週
+  const d = new Date(a.weeks[0].end);
+  assert.equal(d.getDay(), 0);
+  assert.deepEqual([d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()], [23, 59, 59, 999]);
+  assert.equal(d.getDate(), 29);
+  // 最初の週は日曜の 3 件（straight だけ測定ずみ）、月曜の reflect-law は次の週から
+  assert.equal(a.weeks[0].counts.unmeasured, 8 * 6 - 1);
+  assert.equal(a.weeks[1].counts.unmeasured, 8 * 6 - 2);
+});
+
 test('weeks: 12 以下・古い順、週の終わりは日曜', () => {
   const cd = sample();
   cd.logs.s4.entries.push(...run('straight', [true], 200)); // 200 日前（12 週より前）
@@ -194,13 +231,39 @@ test('overview・distribution・weak・problems', () => {
   assert.equal(a.weak[0].key, 'light/straight');
   assert.equal(a.weak[0].understoodRate, 67);
   const ps = a.problems['light/straight'];
-  assert.ok(ps.length > 0 && ps.every(p => p.n >= 1));
+  assert.ok(ps.length > 0 && ps.every(p => p.n >= 1 && Number.isInteger(p.rate) && p.rate <= 100));
   for (let i = 1; i < ps.length; i++) assert.ok(ps[i].rate >= ps[i - 1].rate);
 });
 
 test('授業ログの単元が結べないとき unmappedLessonUnits', () => {
   const a = run1(sample());
   assert.deepEqual(a.unmappedLessonUnits, [{ unitId: 'lu9', name: '電気のひみつ' }]);
+});
+
+test('overview は now より後の出題を数えない', () => {
+  const cd = base();
+  cd.logs.s1 = logs(run('straight', [true, true, true]), run('straight', [false, false], -2));
+  assert.equal(run1(cd).overview.rate, 100);
+});
+
+test('範囲外の自己評価は無いものとして扱う', () => {
+  const cd = base();
+  cd.records.L1.s4 = { level: 9 }; cd.records.L2.s4 = { level: 3 };
+  const a = run1(cd);
+  assert.equal(a.selfEval.s4.count, 1);
+  assert.equal(a.selfEval.s4.avg, 67);
+});
+
+test('index が無くても動く', () => {
+  const a = analyze({ classData: sample(), unitId: 'light', now: NOW });
+  assert.equal(a.students.length, 6);
+  assert.equal(a.unmappedLessonUnits.length, 2);
+});
+
+test('studentDetail: 名簿外の sid は空', () => {
+  const cd = sample();
+  cd.logs.zz = logs(run('straight', [true]));
+  assert.deepEqual(studentDetail(run1(cd), cd, 'zz'), { answers: [] });
 });
 
 test('studentDetail: 新しい順・最大 300 件', () => {

@@ -22,8 +22,13 @@ export const CONFIG = {
     dropPoints: 15,           // 下がったとみなす点
     dropDays: 14,             // 下がりを見る日数
     lowSelfEvalRun: 2,        // 自己評価が低い回の連続数
-    manyUnmeasuredRatio: 0.5  // 未測定が多いとみなす割合
+    manyUnmeasuredRatio: 0.5, // 未測定が多いとみなす割合
+    weakMinMeasured: 3,       // 「つまずきやすい項目」に出すのに必要な測定ずみの人数
+    lowSelfEvalLevel: 2       // 自己評価が「低い」とみなす段階（これ以下）
   },
+  selfEval: { min: 1, max: 4 }, // 自己評価の段階の範囲
+  weeks: { max: 12 },           // 移り変わりに出す週の数（新しい方を残す）
+  detail: { maxAnswers: 300 },  // 生徒の解答の一覧の最大件数
   // 前提のさかのぼり
   trace: { maxDepth: 3 },
   refreshMs: 60000,           // 画面を開いている間の更新の間隔
