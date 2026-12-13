@@ -92,3 +92,53 @@ button.stage-cell:hover { box-shadow: inset 0 0 0 3px #142431; }
 @media (min-width: 768px) {
   .map-columns { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 }
+
+@media (max-width: 600px) {
+  .insight, .distribution { grid-template-columns: minmax(0, 1fr); }
+  .insight { padding: .5rem 0; }
+  .distribution { row-gap: .2rem; margin-bottom: .75rem; }
+  .distribution > small { grid-column: 1; }
+
+  .heatmap::before {
+    content: '横に動かせます';
+    display: block;
+    position: sticky;
+    left: 0;
+    font-size: .85rem;
+    color: #50616c;
+  }
+  /* 固定した出席番号の列の裏に、フォーカスしたますがかくれないようにする */
+  .heatmap { scroll-padding-inline-start: 3.25rem; }
+  .heatmap th { width: 44px; padding: 0; font-size: .8rem; }
+  .heatmap th:first-child { width: 3rem; }
+  .heatmap th a { width: 100%; }
+
+  .answers, .answers tbody { display: block; }
+  /* 列見出しは読み上げ用に残す */
+  .answers thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .answers tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: .25rem .75rem;
+    padding: .75rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .answers td { padding: 0; border: none; text-align: left; }
+  .answers td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; font-weight: bold; }
+  .answers .preview { grid-area: 3 / 1 / 4 / -1; white-space: normal; overflow: visible; }
+
+  .records:not(.answers, .map-units) { table-layout: auto; }
+  .records:not(.answers, .map-units) :is(th, td):not(:first-child) { width: 1%; white-space: nowrap; }
+
+  .chart-scroll { overflow-x: auto; }
+  .line-chart { min-width: 680px; }
+
+  .map-columns section:not(.map-tree) .map-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: .5rem 0;
+  }
+  .map-item button { grid-area: 1 / 2; }
+  .map-item .bar { grid-column: 1 / -1; }
+  .map-columns section:not(.map-tree) .bar { width: 100%; }
+}

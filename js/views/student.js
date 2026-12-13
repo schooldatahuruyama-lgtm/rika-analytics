@@ -42,8 +42,8 @@ function evidence(a, sid) {
 function timeline(state, sid) {
   const rows = studentTimeline(state.analysis, sid);
   return el('section', {}, el('h2', {}, '単元の点の移り変わり'),
-    rows.some(r => r.score != null) ? lineChart(rows.map(r => r.score),
-      rows.map(r => weekLabel(r.end))) : 'まだ測定できていません',
+    rows.some(r => r.score != null) ? el('div', { class: 'chart-scroll' },
+      lineChart(rows.map(r => r.score), rows.map(r => weekLabel(r.end)))) : 'まだ測定できていません',
     el('div', { class: 'legend' }, rows.map(r => el('span', {}, weekLabel(r.end) + '　' + points(r.score)))));
 }
 
@@ -57,22 +57,23 @@ function trace(a, sid) {
 }
 
 function answersTable(answers, shown) {
-  const body = el('tbody');
+  // スマホでは表を縦に並べ直すので、読み上げ用の役割を明示する
+  const body = el('tbody', { role: 'rowgroup' });
   const pageSize = CONFIG.view.answerPageSize;
   const more = el('button', { 'data-focus-key': 'answers-more', onClick: () => appendRows(pageSize) }, 'もっと見る');
   function appendRows(count) {
     const start = body.childElementCount;
     for (const r of answers.slice(start, start + count)) {
-      body.append(el('tr', {}, el('td', {}, formatDate(r.at), ' ', time.format(r.at)),
-        el('td', {}, r.conceptTitle), el('td', { class: 'preview', title: r.text }, r.text || r.problemId),
-        el('td', {}, phases[r.phase] ?? r.phase), el('td', {}, r.correct ? '○' : '×')));
+      body.append(el('tr', { role: 'row' }, el('td', { role: 'cell' }, formatDate(r.at), ' ', time.format(r.at)),
+        el('td', { role: 'cell' }, r.conceptTitle), el('td', { role: 'cell', class: 'preview', title: r.text }, r.text || r.problemId),
+        el('td', { role: 'cell' }, phases[r.phase] ?? r.phase), el('td', { role: 'cell' }, r.correct ? '○' : '×')));
     }
     more.hidden = body.childElementCount >= answers.length;
   }
   appendRows(shown || pageSize);
   return el('section', {}, el('h2', {}, '解答の一覧'),
-    !answers.length ? 'まだ記録がありません' : el('table', { class: 'records answers' },
-      el('thead', {}, el('tr', {}, ['日時', '項目', '問題文', '種類', '正誤'].map(t => el('th', { scope: 'col' }, t)))), body), more);
+    !answers.length ? 'まだ記録がありません' : el('table', { class: 'records answers', role: 'table' },
+      el('thead', { role: 'rowgroup' }, el('tr', { role: 'row' }, ['日時', '項目', '問題文', '種類', '正誤'].map(t => el('th', { scope: 'col', role: 'columnheader' }, t)))), body), more);
 }
 
 function note(lesson, field, label) {
