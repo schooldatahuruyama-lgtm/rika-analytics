@@ -1,4 +1,5 @@
 import { STAGES, stageInfo } from '../config.js';
+import { evidenceLines, rikaStatus } from '../view-logic.js';
 import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
 import { stackedBar, stageCell } from '../lib/charts.js';
@@ -12,12 +13,13 @@ function conceptLink(c) {
   return el('a', { href: routeHash('concept', { unitId, conceptId }) }, c.title);
 }
 
-function insights(a) {
+function insights(a, classData) {
   const row = (name, ...items) => el('div', { class: 'insight' },
     el('strong', {}, name), el('div', { class: 'items' }, ...items));
   const gaps = a.students.filter(s => a.selfEval[s.sid]?.gap);
   const weak = a.weak[0];
-  const unused = a.students.filter(s => !s.usesRika);
+  const unused = a.students.filter(s => rikaStatus(classData, s) === 'unused');
+  const unread = a.students.filter(s => rikaStatus(classData, s) === 'unread');
   const reasons = a.support.length ? el('details', {},
     el('summary', {}, '理由を見る'),
     a.support.map(s => el('p', {}, s.label + '　' + s.reasons.join('。')))) : null;
@@ -29,6 +31,7 @@ function insights(a) {
       gaps.map(s => studentLink(s, a.selfEval[s.sid].gap === 'over' ? '（自信が高い）' : '（自信が低い）'))),
     row('未測定が多い生徒', `${a.unmeasuredMany.length} 人`,
       a.unmeasuredMany.map(s => studentLink(s)), 'データ不足です。未理解ではありません'),
+    unread.length > 0 && row('生徒の情報を読みこめませんでした', unread.map(s => studentLink(s))),
     unused.length > 0 && row('理科クエストを使っていません', unused.map(s => studentLink(s))),
     a.unknownConcepts.length > 0 && row('マップに無い項目', a.unknownConcepts.join('、')),
     a.unmappedLessonUnits.length > 0 && row('結べない単元',
@@ -54,17 +57,6 @@ function distribution(a) {
     }));
 }
 
-function evidenceLines(e) {
-  return [
-    `出題の数　${e.count} 問`,
-    `1 回目の正解　${e.firstTryCount} 問中 ${e.firstTryCorrect} 問`,
-    `やり直し　${e.retryCount} 問中 ${e.retryCorrect} 問正解`,
-    '最後に答えた日　' + (e.lastAt == null ? 'なし' : new Date(e.lastAt).toLocaleDateString('ja-JP')),
-    '定着の確認　' + (e.retained ? '済み' : 'まだです'),
-    `難しい問題　${e.hardCount} 問中 ${e.hardCorrect} 問が 1 回目で正解`
-  ];
-}
-
 function showEvidence(dialog, a, sid, key) {
   const st = a.students.find(s => s.sid === sid);
   const concept = a.concepts.find(c => c.key === key);
@@ -80,7 +72,7 @@ function showEvidence(dialog, a, sid, key) {
   dialog.setAttribute('aria-label', heading);
   dialog.replaceChildren(el('h2', {}, heading),
     el('strong', {}, stage, result.score == null ? '　データ不足です。未理解ではありません' : `　${result.score} 点`),
-    ...evidenceLines(result.evidence).map(line => el('p', {}, line)),
+    ...evidenceLines(result).map(line => el('p', {}, line)),
     el('button', { onClick: () => dialog.close() }, '閉じる'));
   if (!dialog.open) dialog.showModal();
 }
@@ -116,7 +108,7 @@ export function render(root, ctx) {
   }
   const left = root.querySelector('.heatmap')?.scrollLeft ?? 0;
   const expanded = root.querySelector('details')?.open;
-  root.querySelector('.dashboard').replaceChildren(insights(a),
+  root.querySelector('.dashboard').replaceChildren(insights(a, ctx.state.classData),
     el('div', { class: 'summary' }, overview(a.overview), distribution(a)), heatmap(a, dialog));
   root.querySelector('.heatmap').scrollLeft = left;
   if (expanded && root.querySelector('details')) root.querySelector('details').open = true;

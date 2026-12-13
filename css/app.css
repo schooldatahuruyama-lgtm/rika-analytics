@@ -52,3 +52,23 @@ button.stage-cell:hover { box-shadow: inset 0 0 0 3px #142431; }
   .summary { grid-template-columns: 15rem minmax(0, 1fr); }
   .overview dl { flex-direction: column; gap: 2rem; }
 }
+
+.dashboard h3 { font-size: 1rem; margin: .8rem 0 .4rem; }
+.dashboard small { font-weight: normal; color: #50616c; }
+.evidence, .lesson { border-top: 1px solid var(--border); padding: .7rem 0; }
+.evidence { display: grid; grid-template-columns: 32% 1fr; gap: 1rem; }
+.note { white-space: pre-wrap; margin-bottom: .6rem; }
+.dashboard .line-chart { display: block; max-width: 48rem; margin: auto; }
+.week { grid-template-columns: 13rem 1fr; gap: .2rem 1rem; margin-bottom: .75rem; }
+.week small { grid-column: 2; }
+.records { border-spacing: 0; }
+.records th, .records td { padding: .5rem .25rem; border-bottom: 1px solid var(--border); }
+.records th:first-child { position: static; width: auto; box-shadow: none; }
+.records .question, .records .preview { text-align: left; }
+.answers th:first-child { width: 10rem; }
+.answers th:nth-child(2) { width: 22%; }
+.answers th:nth-child(3) { width: auto; }
+.answers th:last-child { width: 3rem; }
+.preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.answers + button { margin-top: 1rem; }
+.dashboard button[hidden] { display: none; }

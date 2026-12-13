@@ -277,3 +277,6 @@ export function studentDetail(analysis, classData, sid, keyOf = keyOfConceptId, 
   }));
   return { answers };
 }
+
+// 生徒の画面でも週の区切りと採点を共用する
+export { listStudents, groupOpps, buildWeeks, scoreStudent, unitScoreOf };
