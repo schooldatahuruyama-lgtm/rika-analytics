@@ -35,6 +35,8 @@ export const CONFIG = {
     timeoutMs: 60000, maxBodyBytes: 200000, textMax: 400, reflectionsMaxStudents: 60, reflectionsMaxChars: 24000,
     problemsMax: 20, wrongProblemsMax: 10, questionMax: 500, historyTurns: 6, chatKeep: 20,
     resultMaxChars: 60000, noteMax: 200,
+    tokenMax: 4096, maxOutputTokens: 8192, materialMax: 200, conceptsMax: 100, weeksMax: 60, lessonsMax: 100,
+    historyAnswerMax: 800, reviewQuestionsMin: 3, tasksMin: 2,
     out: { findings: 8, nextLesson: 5, reviewQuestions: 5, improvements: 5, talk: 3, tasks: 4, answer: 6, textMax: 600, evidenceMax: 6 }
   },
   // 前提のさかのぼり
