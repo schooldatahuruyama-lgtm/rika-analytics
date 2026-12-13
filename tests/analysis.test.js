@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, studentDetail } from '../js/analysis.js';
+import { analyze, conceptSummary, studentDetail } from '../js/analysis.js';
 import { CONFIG } from '../js/config.js';
 
 const NOW = Date.parse('2026-12-13T09:00:00+09:00');
@@ -305,7 +305,7 @@ test('名簿にある __proto__ も生徒ごとの結果に含める', () => {
   cd.logs = { ['__proto__']: logs(ent('straight', true)) };
   const a = run1(cd);
   assert.equal(a.problems['light/straight'][0].n, 1);
-  for (const table of [a.cells, a.all, a.unitScores, a.trace, a.selfEval]) {
+  for (const table of [a.cells, a.all, a.unitScores, a.trace, a.selfEval, a.weeks[0].scores]) {
     assert.ok(Object.hasOwn(table, '__proto__'));
   }
 });
@@ -349,4 +349,27 @@ test('速さ: 40 人 × 全項目 × 12 週', () => {
   const a = run1(cd);
   assert.equal(a.weeks.length, 12);
   assert.ok(performance.now() - t < 1000);
+});
+
+test('各週の点は、その週末の難易度で分析した単元の点と同じ', () => {
+  const classData = base();
+  classData.logs.s1 = logs(['straight', 'reflect-law', 'mirror-image', 'focus']
+    .map(id => run(id, [true, false, false], 10)));
+  for (const sid of ['s2', 's4', 's5', 's6']) classData.logs[sid] = logs(run('straight', [false]));
+  const a = run1(classData);
+  for (const { end, scores } of a.weeks) {
+    const then = analyze({ classData, unitId: 'light', now: Math.min(end, NOW) });
+    for (const { sid } of a.students) assert.equal(scores[sid], then.unitScores[sid].score);
+  }
+});
+
+test('別単元の分布・問題と段階別の生徒を取り出す', () => {
+  const cd = sample();
+  const key = 'light/reflect-law';
+  const expected = run1(cd);
+  const result = conceptSummary(run1(cd, 'force'), key);
+  assert.deepEqual(result.distribution, expected.distribution[key]);
+  assert.deepEqual(result.problems, expected.problems[key]);
+  assert.deepEqual(result.byStage.none, [{ sid: 's1', label: '1番' }]);
+  assert.deepEqual(result.byStage.unmeasured.map(s => s.sid), ['s2', 's3', 's5', 's6']);
 });

@@ -39,3 +39,12 @@ test('折れ線と点には決まった色のクラスだけを使う', () => {
     }
   }
 });
+
+test('折れ線に横線と目もり、測定ずみの点の値を出す', () => {
+  setupDom();
+  const svg = lineChart([100, null, 37], ['a', 'b', 'c']);
+  assert.equal(svg.getAttribute('aria-label'), 'a 100、b 未測定、c 37');
+  assert.equal(svg.querySelectorAll('line').length, 3);
+  assert.deepEqual(svg.querySelectorAll('text').map(n => n.textContent).sort(),
+    ['0', '50', '100', '100', '37', 'a', 'b', 'c'].sort());
+});

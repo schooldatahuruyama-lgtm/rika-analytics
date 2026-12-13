@@ -43,6 +43,8 @@ test('学年順、分野と単元は登場順、項目は教材の順。空の�
 });
 
 test('先生が足すつながりの鍵は時刻と乱数から作る', () => {
-  assert.match(newLinkId(0, 0), /^c-[a-zA-Z0-9]{12,}$/);
+  for (const value of [0, 0.12345678912345678, Number.MIN_VALUE, 1e-7, 0.9999999999999999]) {
+    assert.match(newLinkId(Date.now(), value), /^c-[a-z0-9]{1,60}$/);
+  }
   assert.notEqual(newLinkId(123, 0.1), newLinkId(123, 0.2));
 });

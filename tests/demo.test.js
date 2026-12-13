@@ -59,7 +59,7 @@ test('授業・振り返り・履歴を同じ日数ずらし、マップの変�
   assert.equal(Date.parse(first(after.lessons).date) - Date.parse(first(before.lessons).date), day);
   assert.equal(first(first(after.records)).updatedAt - first(first(before.records)).updatedAt, day);
   assert.equal(Date.parse(first(after.logs).entries[0].at) - Date.parse(first(before.logs).entries[0].at), day);
-  const key = await source.saveLink({ from: 'a', to: 'b', kind: 'related' });
+  const key = await source.saveLink({ id: 'c-demo', from: 'a', to: 'b', kind: 'related' });
   await source.removeLink('builtin', true);
   await source.setUnitOf('u', 'light');
   const map = (await source.loadIndex()).cloudMap;

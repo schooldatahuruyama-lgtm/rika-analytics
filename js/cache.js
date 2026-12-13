@@ -54,21 +54,44 @@ export function createCache({ indexedDB, config = CONFIG }) {
     return run('readonly', tx => tx.objectStore('meta').get('generation'), 'meta');
   }
 
-  // 消去と競合しないよう、世代の確認と保存を同じ書きこみで行う
-  function save(started, work) {
+  function beginLoad(classId) {
     return run('readwrite', tx => {
-      const current = tx.objectStore('meta').get('generation');
+      const meta = tx.objectStore('meta');
+      const key = 'seq:' + classId;
+      const generation = meta.get('generation');
+      const previous = meta.get(key);
+      const next = {};
+      previous.onsuccess = () => {
+        next.result = (previous.result ?? 0) + 1;
+        meta.put(next.result, key);
+        meta.put(generation.result, 'seqGeneration:' + classId);
+      };
+      return next;
+    }, 'meta');
+  }
+
+  // 消去や別タブの読みこみと競合しないよう、世代・開始順の確認と保存をまとめる
+  function save(started, { classId, seq } = {}, work) {
+    return run('readwrite', tx => {
+      const meta = tx.objectStore('meta');
+      const current = meta.get('generation');
       const removed = [];
       current.onsuccess = () => {
         if (started !== undefined && started !== current.result) return;
-        work(tx.objectStore(storeName), tx.objectStore('classes'), removed);
+        const write = () => work(tx.objectStore(storeName), tx.objectStore('classes'), removed);
+        if (seq === undefined) return write();
+        const generation = meta.get('seqGeneration:' + classId);
+        const latest = meta.get('seq:' + classId);
+        latest.onsuccess = () => {
+          if (generation.result === current.result && latest.result === seq) write();
+        };
       };
       return { result: removed };
     }, stores);
   }
 
-  function putChunks(uid, chunks, started) {
-    return save(started, (store, classes) => {
+  function putChunks(uid, chunks, started, load) {
+    return save(started, load, (store, classes) => {
       const all = classes.getAll();
       all.onsuccess = () => {
         if (!all.result.some(uids => uids.includes(uid))) return;
@@ -78,8 +101,8 @@ export function createCache({ indexedDB, config = CONFIG }) {
     });
   }
 
-  async function rememberClass(classId, uids, started, partial = false) {
-    return await save(started, (chunks, classes, removed) => {
+  async function rememberClass(classId, uids, seq, partial = false, started) {
+    return await save(started, { classId, seq }, (chunks, classes, removed) => {
       const previous = classes.get(classId);
       previous.onsuccess = () => {
         const old = previous.result ?? [];
@@ -122,5 +145,5 @@ export function createCache({ indexedDB, config = CONFIG }) {
     }, stores);
   }
 
-  return { generation, getChunks, putChunks, rememberClass, dropExcept, clear };
+  return { generation, beginLoad, getChunks, putChunks, rememberClass, dropExcept, clear };
 }

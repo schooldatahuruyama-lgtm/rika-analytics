@@ -20,6 +20,7 @@ class Element {
     this.children = nodes;
     if (this.tag === 'select') Object.assign(this, nodes, { length: nodes.length });
   }
+  get childElementCount() { return this.children.filter(n => n.tag !== '#text').length; }
   get textContent() { return this.text ?? this.children.map(n => n.textContent).join(''); }
   set textContent(value) { this.text = value; }
   querySelectorAll(selector) {

@@ -1,4 +1,4 @@
-import { analyze } from '../analysis.js';
+import { conceptSummary } from '../analysis.js';
 import { STAGES, stageInfo } from '../config.js';
 import { conceptByKey, unitById } from '../map-data.js';
 import { linksOf } from '../map-logic.js';
@@ -16,14 +16,14 @@ function problems(rows) {
         el('td', {}, p.n + ' 人'), el('td', {}, p.rate + '%'))))));
 }
 
-function studentsByStage(a, key) {
+function studentsByStage(byStage) {
   const order = ['none', 'partial', 'understood', 'retained', 'applied', 'unmeasured'];
   return el('section', {}, el('h2', {}, '段階ごとの生徒'), order.map(id => {
-    const students = a.students.filter(s => a.cells[s.sid][key].stage === id);
+    const students = byStage[id];
     return el('div', { class: 'insight' },
       el('strong', {}, id === 'unmeasured' ? 'データ不足' : stageInfo(id).label, `　${students.length} 人`),
       el('div', { class: 'items' }, students.map(s =>
-        el('a', { href: routeHash('student', { sid: s.sid }) }, s.label))));
+        el('a', { 'data-focus-key': 'student:' + s.sid, href: routeHash('student', { sid: s.sid }) }, s.label))));
   }));
 }
 
@@ -39,7 +39,8 @@ function connections(a, key) {
           a.all[s.sid][k] ?? { stage: 'unmeasured' }));
         const bar = stackedBar(counts);
         return el('div', { class: 'distribution', title: bar.getAttribute('aria-label') },
-          el('a', { href: routeHash('concept', c) }, unitById(c.unitId).title + '　' + c.title), bar);
+          el('a', { 'data-focus-key': kind + ':concept:' + k, href: routeHash('concept', c) },
+            unitById(c.unitId).title + '　' + c.title), bar, el('small', {}, bar.getAttribute('aria-label')));
       }))));
 }
 
@@ -51,14 +52,12 @@ export function render(root, ctx) {
     root.replaceChildren(el('section', {}, 'この項目は、マップにありません'));
     return;
   }
-  const { analysis, classData, index, loadedAt } = ctx.state;
-  // 別の単元からたどった場合も、表示する項目の問題と生徒を集計する
-  const a = unitId === analysis.unitId ? analysis : analyze({ classData, index, unitId, now: loadedAt });
-  const counts = a.distribution[key];
+  const { analysis } = ctx.state;
+  const { distribution: counts, problems: rows, byStage } = conceptSummary(analysis, key);
   root.replaceChildren(el('div', { class: 'dashboard' },
-    el('section', {}, el('h2', {}, a.unit.title + '　' + c.title),
+    el('section', {}, el('h2', {}, unitById(unitId).title + '　' + c.title),
       el('h3', {}, 'クラスの分布'), stackedBar(counts),
       el('div', { class: 'legend' }, STAGES.map(s =>
         el('span', {}, stageCell({ stage: s.id }), s.label + ' ' + counts[s.id] + ' 人')))),
-    problems(a.problems[key]), studentsByStage(a, key), connections(a, key)));
+    problems(rows), studentsByStage(byStage), connections(analysis, key)));
 }

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRepo, SourceError } from '../js/repo.js';
 import { NetError } from '../js/net.js';
+import { createStore } from '../js/store.js';
+import { newLinkId } from '../js/map-edit-logic.js';
 
 const chunk = eid => JSON.stringify({ h: [{ eid }], x: [] });
 const valid = JSON.stringify({ h: [{ at: '2026-12-01', problemId: 'p', conceptId: 'c', correct: true }] });
@@ -30,7 +32,8 @@ function setup(extra = {}, uid = 'teacher') {
   let generation = 0;
   const cache = {
     async generation() { return generation; },
-    async rememberClass(id, ids, started, partial) { if (started === generation) remembered.push(partial ? [id, ids, partial] : [id, ids]); return []; },
+    async beginLoad() { return 1; },
+    async rememberClass(id, ids, seq, partial, started) { if (started === generation) remembered.push(partial ? [id, ids, partial] : [id, ids]); return []; },
     async getChunks(id) { return { ...chunks[id] }; },
     async putChunks(id, values, started) { if (started === generation) chunks[id] = { ...chunks[id], ...values }; },
     async clear() { generation++; for (const id of Object.keys(chunks)) delete chunks[id]; }
@@ -93,7 +96,8 @@ test('記録の通信切れは取り置き、名簿や授業の通信切れは S
 test('先生のつながり・組みこみ・対応の書きこみ先と端末の消去', async () => {
   const { repo, writes, chunks } = setup();
   const link = { from: 'a', to: 'b', kind: 'related' };
-  const id = await repo.saveLink(link);
+  const id = newLinkId(123, 0.1);
+  assert.equal(await repo.saveLink({ id, ...link }), id);
   await repo.removeLink(id, false);
   await repo.removeLink('base', true);
   await repo.setUnitOf('u', 'light');
@@ -225,4 +229,45 @@ test('有効な出題にならない取り置きは番号で知らせる', async
 test('年度が数の組だけ残し、文字以外の名前を補う', async () => {
   const { repo } = setup({ classes: { a: null, b: 1, c: { year: '2026' }, d: { year: 2026, name: 2 } } });
   assert.deepEqual((await repo.loadIndex()).classes, { d: { year: 2026, name: '（名前なし）' } });
+});
+
+test('授業の通信失敗と記録の拒否が重なったら分析を消す', async () => {
+  const { repo, data } = setup();
+  const store = createStore({ source: repo, analyze: () => ({}), now: Date.now });
+  await store.refresh();
+  assert.ok(store.state.analysis);
+  data['lessons/c'] = new NetError('server');
+  data['records/c'] = new NetError('denied');
+  await store.refresh();
+  assert.equal(store.state.analysis, null);
+  assert.equal(store.state.classData, null);
+  await assert.rejects(repo.loadClass('c'), { kind: 'denied' });
+});
+
+test('一覧と全員の生徒情報の失敗は認証、拒否、通信切れの順で選ぶ', async () => {
+  const { repo, data } = setup({
+    classes: new NetError('offline'), units: new NetError('denied'),
+    'students/a': new NetError('server'), 'students/b': new NetError('offline'),
+    'students/c': new NetError('denied')
+  });
+  await assert.rejects(repo.loadIndex(), { kind: 'denied' });
+  data['rika/classUnit'] = new NetError('expired');
+  await assert.rejects(repo.loadIndex(), { kind: 'expired' });
+  await assert.rejects(repo.loadClass('c'), { kind: 'denied' });
+  data['students/c'] = new NetError('server');
+  await assert.rejects(repo.loadClass('c'), { kind: 'offline' });
+});
+
+test('重複を除くと有効な取り置きが無い場合は番号で知らせる', async () => {
+  const { repo, chunks } = setup({ 'rika/log/x': new NetError('offline') });
+  chunks.x = { first: chunk('one'), second: JSON.stringify({ h: [{ ...JSON.parse(valid).h[0], eid: 'one' }] }) };
+  assert.deepEqual((await repo.loadClass('c')).problems, ['1番の理科クエストの記録を読みこめませんでした']);
+});
+
+test('形式が違うつながりの鍵は保存しない', async () => {
+  const { repo, writes } = setup();
+  for (const id of [undefined, 'c-', 'c-X', 'c-a/b', 'c-' + 'a'.repeat(61), ['c-a']]) {
+    await assert.rejects(repo.saveLink({ id }), { kind: 'server' });
+  }
+  assert.deepEqual(writes, []);
 });

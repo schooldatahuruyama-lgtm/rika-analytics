@@ -1,23 +1,25 @@
 import { CONFIG, stageInfo } from '../config.js';
 import { studentDetail } from '../analysis.js';
 import { conceptByKey } from '../map-data.js';
-import { evidenceLines, formatDate, gapLabel, rikaStatus, studentTimeline, traceSentence, weekLabel } from '../view-logic.js';
+import { evidenceLines, formatDate, gapLabel, groupTrace, rikaStatus, studentTimeline, weekLabel } from '../view-logic.js';
 import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
 import { lineChart, stageCell } from '../lib/charts.js';
 
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const phases = { main: 'ふつう', retry: 'やり直し', check: '確認', review: '復習' };
-const home = () => el('a', { href: routeHash('home') }, '← ホーム');
+const home = () => el('a', { 'data-focus-key': 'nav:home', href: routeHash('home') }, '← ホーム');
 const points = n => n == null ? '未測定' : n + ' 点';
 
 function heading(state, st, pos) {
   const a = state.analysis;
-  const link = (s, label) => s && el('a', { href: routeHash('student', { sid: s.sid }) }, label + '（' + s.label + '）');
+  const link = (s, key, label) => s && el('a', {
+    'data-focus-key': 'nav:' + key, href: routeHash('student', { sid: s.sid })
+  }, label + '（' + s.label + '）');
   const status = rikaStatus(state.classData, st);
   const self = a.selfEval[st.sid];
   return el('section', {},
-    el('div', { class: 'items' }, home(), link(a.students[pos - 1], '前の生徒'), link(a.students[pos + 1], '次の生徒')),
+    el('div', { class: 'items' }, home(), link(a.students[pos - 1], 'prev', '前の生徒'), link(a.students[pos + 1], 'next', '次の生徒')),
     el('h2', {}, state.index.classes[state.classId].name, '　', st.label, '　', el('small', {}, st.sid)),
     status === 'unread' && el('p', {}, '生徒の情報を読みこめませんでした'),
     status === 'unused' && el('p', {}, '理科クエストを使っていません'),
@@ -30,7 +32,7 @@ function evidence(a, sid) {
     a.concepts.map(c => {
       const result = a.cells[sid][c.key];
       return el('div', { class: 'evidence' },
-        el('div', {}, el('a', { href: routeHash('concept', conceptByKey(c.key)) }, c.title),
+        el('div', {}, el('a', { 'data-focus-key': 'concept:' + c.key, href: routeHash('concept', conceptByKey(c.key)) }, c.title),
           el('div', { class: 'legend' }, el('span', {}, stageCell(result), stageInfo(result.stage).label),
             result.score != null && points(result.score))),
         el('div', {}, evidenceLines(result).map(line => el('div', {}, line))));
@@ -38,25 +40,26 @@ function evidence(a, sid) {
 }
 
 function timeline(state, sid) {
-  const { classData, index, unitId, loadedAt } = state;
-  const rows = studentTimeline(classData, index, sid, unitId, loadedAt, CONFIG, state.analysis.weeks);
+  const rows = studentTimeline(state.analysis, sid);
   return el('section', {}, el('h2', {}, '単元の点の移り変わり'),
     rows.some(r => r.score != null) ? lineChart(rows.map(r => r.score),
       rows.map(r => weekLabel(r.end))) : 'まだ測定できていません',
-    el('div', { class: 'legend' }, rows.map(r => el('span', {}, formatDate(r.end), points(r.score)))));
+    el('div', { class: 'legend' }, rows.map(r => el('span', {}, weekLabel(r.end) + '　' + points(r.score)))));
 }
 
 function trace(a, sid) {
-  const items = a.concepts.flatMap(c => (a.trace[sid][c.key] ?? []).map(item =>
-    el('div', {}, traceSentence(item, c.title), '　',
-      el('a', { href: routeHash('concept', conceptByKey(item.key)) }, item.title))));
+  const items = groupTrace(a.trace[sid], a.concepts).map(item =>
+    el('div', {}, stageCell(item), '　', item.unitTitle, 'の「',
+      el('a', { 'data-focus-key': 'trace:concept:' + item.key, href: routeHash('concept', conceptByKey(item.key)) }, item.title),
+      '」', item.stage === 'unmeasured' && '（まだ測定できていません）',
+      'を再確認してみてください。「', item.targets.join('、'), '」のつまずきに関係している可能性があります。'));
   return el('section', {}, el('h2', {}, 'さかのぼりの候補'), items.length ? items : '候補はありません');
 }
 
 function answersTable(answers, shown) {
   const body = el('tbody');
   const pageSize = CONFIG.view.answerPageSize;
-  const more = el('button', { onClick: () => appendRows(pageSize) }, 'もっと見る');
+  const more = el('button', { 'data-focus-key': 'answers-more', onClick: () => appendRows(pageSize) }, 'もっと見る');
   function appendRows(count) {
     const start = body.childElementCount;
     for (const r of answers.slice(start, start + count)) {
@@ -72,11 +75,12 @@ function answersTable(answers, shown) {
       el('thead', {}, el('tr', {}, ['日時', '項目', '問題文', '種類', '正誤'].map(t => el('th', { scope: 'col' }, t)))), body), more);
 }
 
-function note(label, value) {
+function note(lesson, field, label) {
   const text = el('div', { class: 'note' });
-  text.textContent = value || '—';
+  text.textContent = lesson[field] || '—';
   if (Array.from(text.textContent).length > CONFIG.view.foldLength) {
-    return el('details', {}, el('summary', {}, label), text);
+    const key = 'note:' + lesson.lessonId + ':' + field;
+    return el('details', { 'data-open-key': key }, el('summary', { 'data-focus-key': key }, label), text);
   }
   return el('div', {}, el('strong', {}, label), text);
 }
@@ -85,7 +89,7 @@ function reflections(lessons) {
   return el('section', {}, el('h2', {}, '授業ごとの振り返り'),
     !lessons.length && 'まだ記録がありません',
     lessons.map(l => el('div', { class: 'lesson' }, el('h3', {}, l.date, '　', l.title, '　自己評価 ', l.level ?? '—'),
-      note('分かったこと', l.learned), note('疑問', l.question), note('メモ', l.memo))));
+      note(l, 'learned', '分かったこと'), note(l, 'question', '疑問'), note(l, 'memo', 'メモ'))));
 }
 
 export function render(root, ctx) {

@@ -41,18 +41,26 @@ export function linePoints(values, width, height) {
 export function lineChart(series, labels) {
   const rows = Array.isArray(series[0]?.values) ? series : [{ values: series }];
   const width = 600, height = 180;
-  const svg = el('svg', { class: 'line-chart', viewBox: '-24 -12 648 224', role: 'img',
+  const svg = el('svg', { class: 'line-chart', viewBox: '-50 -30 680 248', role: 'img',
     'aria-label': rows.map(r => (r.label ?? '') + labels.map((l, i) => l + ' ' + (r.values[i] ?? '未測定')).join('、')).join('。') });
+  for (const value of [0, 50, 100]) {
+    const y = height * (100 - value) / 100;
+    svg.append(el('line', { x1: 0, x2: width, y1: y, y2: y, stroke: 'var(--border)' }),
+      el('text', { x: -18, y, 'text-anchor': 'end', 'dominant-baseline': 'middle' }, value));
+  }
   for (const { values, color } of rows) {
     const name = color === 'sub' || stageInfo(color) ? color : 'main';
     const paint = name === 'main' ? 'currentColor' : name === 'sub' ? 'var(--stage-none)' : 'var(--stage-' + name + ')';
     const lineClass = 'line-' + name;
+    const measured = values.filter(v => v != null);
+    let i = 0;
     for (const points of linePoints(values, width, height).split('\n')) {
       if (!points) continue;
       svg.append(el('polyline', { points, class: lineClass, stroke: paint, fill: 'none' }));
       for (const pair of points.split(' ')) {
         const [cx, cy] = pair.split(',');
-        svg.append(el('circle', { cx, cy, r: 3, class: lineClass, fill: paint }));
+        svg.append(el('circle', { cx, cy, r: 3, class: lineClass, fill: paint }),
+          el('text', { x: cx, y: cy, dy: '-.7em', 'text-anchor': 'middle', class: 'point-value' }, measured[i++]));
       }
     }
   }

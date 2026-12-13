@@ -93,6 +93,17 @@ function buildProblems(concepts, students, grouped, difficulty) {
   return out;
 }
 
+// 別の単元でも、採点済みの結果から選んだ項目だけを集計する
+export function conceptSummary(analysis, key) {
+  const { students, all, _work: { grouped, difficulty } } = analysis;
+  const results = students.map(s => own(all[s.sid], key) ?? { stage: 'unmeasured' });
+  const distribution = stageCounts(results);
+  const byStage = Object.fromEntries(Object.keys(distribution).map(id => [id, []]));
+  students.forEach(({ sid, label }, i) => byStage[results[i].stage].push({ sid, label }));
+  const problems = analysis.problems[key] ?? buildProblems([{ key }], students, grouped, difficulty)[key];
+  return { distribution, problems, byStage };
+}
+
 // 自己評価（その単元に結ばれた授業の level）
 function buildSelfEval(classData, index, unit, students, unitScores, config) {
   if (!unit) return {};
@@ -187,8 +198,8 @@ function weekEnd(ts) {
   return d.getTime();
 }
 
-// 週ごとの移り変わり。難易度は使いまわす
-function buildWeeks({ students, concepts, grouped, keys, difficulty, now, config }) {
+// 週ごとの移り変わり。過去の週はその時点までの解答で難易度を決める
+function buildWeeks({ students, concepts, bySid, grouped, keys, difficulty, now, config }) {
   let first = Infinity;
   for (const st of students) for (const k of keys) for (const o of grouped[st.sid][k] ?? []) first = Math.min(first, o.at);
   if (!concepts.length || first > now) return [];
@@ -201,14 +212,15 @@ function buildWeeks({ students, concepts, grouped, keys, difficulty, now, config
   return ends.slice(-config.weeks.max).map(end => {
     const t = Math.min(end, now);
     const results = [];
-    const scores = [];
+    const scores = studentTable(students);
+    const weeklyDifficulty = t === now ? difficulty : problemDifficulty(bySid, config, t);
     for (const st of students) {
-      const cells = scoreStudent(grouped[st.sid], keys, difficulty, t, config);
+      const cells = scoreStudent(grouped[st.sid], keys, weeklyDifficulty, t, config);
       results.push(...Object.values(cells));
-      const s = unitScoreOf(cells, config).score;
-      if (s !== null) scores.push(s);
+      scores[st.sid] = unitScoreOf(cells, config).score;
     }
-    return { end, avg: scores.length ? Math.round(mean(scores)) : null, counts: stageCounts(results) };
+    const measured = Object.values(scores).filter(s => s !== null);
+    return { end, avg: measured.length ? Math.round(mean(measured)) : null, counts: stageCounts(results), scores };
   });
 }
 
@@ -247,6 +259,7 @@ export function analyze({ classData, index: indexIn, unitId, now, config = CONFI
 
   return {
     unitId, unit, concepts, students, cells, all, unitScores,
+    _work: { grouped, difficulty },
     overview: buildOverview(students, grouped, keys, unitScores, now),
     distribution,
     weak: buildWeak(concepts, cells, students, config),
@@ -255,7 +268,7 @@ export function analyze({ classData, index: indexIn, unitId, now, config = CONFI
     ...buildInsights({ students, concepts, cells, unitScores, selfEval, grouped, keys, difficulty, now, config }),
     trace: buildTrace(students, concepts, cells, all, links, config.trace.maxDepth),
     links,
-    weeks: buildWeeks({ students, concepts, grouped, keys, difficulty, now, config }),
+    weeks: buildWeeks({ students, concepts, bySid, grouped, keys, difficulty, now, config }),
     unmappedLessonUnits: [...unmapped].map(([id, name]) => ({ unitId: id, name })),
     unknownConcepts: [...unknown].sort(),
     badLogs: students.filter(s => bad[s.sid] > 0).map(s => ({ sid: s.sid, label: s.label, count: bad[s.sid] }))
@@ -277,6 +290,3 @@ export function studentDetail(analysis, classData, sid, keyOf = keyOfConceptId, 
   }));
   return { answers };
 }
-
-// 生徒の画面でも週の区切りと採点を共用する
-export { listStudents, groupOpps, buildWeeks, scoreStudent, unitScoreOf };

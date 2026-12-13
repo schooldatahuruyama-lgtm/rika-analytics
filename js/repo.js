@@ -37,11 +37,22 @@ function asSource(fn) {
   };
 }
 
+function failureKind(kinds) {
+  return ['signed-out', 'expired', 'denied', 'offline'].find(kind => kinds.includes(kind)) ?? 'server';
+}
+
+async function required(requests) {
+  const results = await Promise.allSettled(requests);
+  const failed = results.filter(r => r.status === 'rejected');
+  if (failed.length) throw new SourceError(failureKind(failed.map(r => r.reason?.kind)));
+  return results.map(r => r.value);
+}
+
 // 練習モードでは write の行き先だけを変える
 export function mapActions(write, now) {
   return {
-    saveLink: asSource(async ({ from, to, kind }) => {
-      const id = crypto.randomUUID();
+    saveLink: asSource(async ({ id, from, to, kind }) => {
+      if (typeof id !== 'string' || !/^c-[a-z0-9]{1,60}$/.test(id)) throw new SourceError('server');
       await write('links', id, { from, to, kind, by: 'teacher', updatedAt: now() });
       return id;
     }),
@@ -56,7 +67,7 @@ export function createRepo({ net, cache, auth, now }) {
     if (!uid) throw new SourceError('signed-out');
     if (await net.get('teacherList/' + uid) !== true) throw new SourceError('not-teacher');
 
-    const [classes, units, classUnit] = await Promise.all([
+    const [classes, units, classUnit] = await required([
       net.get('classes'), net.get('units'), net.get('rika/classUnit')
     ]);
     let map = {}, mapWritable = true;
@@ -77,7 +88,7 @@ export function createRepo({ net, cache, auth, now }) {
     };
   }
 
-  async function readLog(uid, number, generation) {
+  async function readLog(uid, number, generation, load) {
     const path = 'rika/log/' + uid;
     const cached = await cache.getChunks(uid);
     const added = Object.create(null);
@@ -97,16 +108,16 @@ export function createRepo({ net, cache, auth, now }) {
       offline = true;
       names ??= Object.keys(cached);
     } finally {
-      if (generation != null && Object.keys(added).length) {
-        await cache.putChunks(uid, added, generation);
+      if (load && Object.keys(added).length) {
+        await cache.putChunks(uid, added, generation, load);
       }
     }
     const chunks = [];
-    let reused = false;
+    const cachedEntries = new Set();
     for (const name of names) {
       if (Object.hasOwn(cached, name)) {
         const chunk = parseText(cached[name]);
-        if (offline && !reused && toOpps(chunk.entries, id => id, CONFIG).opps.length) reused = true;
+        if (offline) for (const entry of chunk.entries) cachedEntries.add(entry);
         chunks.push(chunk);
       } else if (Object.hasOwn(added, name)) {
         chunks.push(parseChunk(added[name]));
@@ -115,12 +126,15 @@ export function createRepo({ net, cache, auth, now }) {
     const log = mergeChunks(chunks);
     log.bad += bad;
     if (!offline) return { log };
+    const kept = log.entries.filter(entry => cachedEntries.has(entry));
+    const reused = toOpps(kept, id => id, CONFIG).opps.length > 0;
     return { log, problem: reused ? '通信できないため、前に読みこんだ記録を出しています' : failure };
   }
 
   async function loadClass(classId) {
-    const generation = await cache.generation();
-    const [roster, lessons, records] = await Promise.all([
+    const [generation, seq] = await Promise.all([cache.generation(), cache.beginLoad(classId)]);
+    const load = generation != null && seq != null ? { classId, seq } : null;
+    const [roster, lessons, records] = await required([
       net.get('members/' + classId), net.get('lessons/' + classId), net.get('records/' + classId)
     ]);
     const members = table(roster);
@@ -134,15 +148,15 @@ export function createRepo({ net, cache, auth, now }) {
       }
     }));
     const failed = students.filter(s => s.error);
-    if (failed.length && failed.length === students.length) throw new SourceError(failed[0].error);
+    if (failed.length && failed.length === students.length) throw new SourceError(failureKind(failed.map(s => s.error)));
     const uidErrors = Object.fromEntries(failed.map(s => [s.sid, s.error]));
     const uids = Object.fromEntries(students.filter(s => !s.error).map(s => [s.sid, s.uid]));
-    if (generation != null) {
-      await cache.rememberClass(classId, Object.values(uids).filter(Boolean), generation, failed.length > 0);
+    if (load) {
+      await cache.rememberClass(classId, Object.values(uids).filter(Boolean), seq, failed.length > 0, generation);
     }
     const results = await Promise.all(students.map(async ({ sid, uid, error }) => {
       if (error) return { problem: `${members[sid]}番の生徒の情報を読みこめませんでした` };
-      return uid ? readLog(uid, members[sid], generation) : {};
+      return uid ? readLog(uid, members[sid], generation, load) : {};
     }));
     const logs = [], problems = new Set();
     for (const [i, { log, problem }] of results.entries()) {

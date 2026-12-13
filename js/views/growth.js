@@ -14,7 +14,7 @@ function retention(a) {
       const done = counts.retained + counts.applied;
       const [unitId, conceptId] = c.key.split('/');
       return el('div', { class: 'distribution' },
-        el('a', { href: routeHash('concept', { unitId, conceptId }) }, c.title),
+        el('a', { 'data-focus-key': 'concept:' + c.key, href: routeHash('concept', { unitId, conceptId }) }, c.title),
         measured ? `${percent.format(done / measured)}（測定ずみ ${measured} 人中 ${done} 人）` : 'データ不足');
     }));
 }

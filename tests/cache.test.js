@@ -115,7 +115,7 @@ test('別タブの消去後に同じ uid が登録されても古い名簿と記
   await other.clear();
   assert.equal(await cache.generation(), before + 1);
   await other.rememberClass('b', ['x']);
-  await cache.rememberClass('a', ['x'], before);
+  await cache.rememberClass('a', ['x'], undefined, false, before);
   await cache.putChunks('x', { late: 'A' }, before);
   assert.deepEqual(await other.getChunks('x'), {});
   assert.equal(stores.get('classes').has('a'), false);
@@ -147,7 +147,7 @@ test('uid が x から y に変わった後に x の応答が届いても保存�
 test('一部しか読めない名簿は追加だけ行う', async () => {
   const { cache } = setup();
   await cache.rememberClass('a', ['x']);
-  await cache.rememberClass('a', ['y'], await cache.generation(), true);
+  await cache.rememberClass('a', ['y'], await cache.beginLoad('a'), true, await cache.generation());
   for (const uid of ['x', 'y']) {
     await cache.putChunks(uid, { old: uid });
     assert.deepEqual(await cache.getChunks(uid), { old: uid });
@@ -160,4 +160,49 @@ test('トランザクション中止は消去だけが失敗を伝える', async
   assert.deepEqual(await cache.getChunks('x'), {});
   assert.deepEqual(await cache.rememberClass('a', ['x']), []);
   await assert.rejects(cache.clear());
+});
+
+for (const separate of [false, true]) {
+  test((separate ? '別タブ' : '同じタブ') + 'で古い生徒情報が遅れても新しい名簿と記録を残す', async () => {
+    const { cache, stores, indexedDB } = setup();
+    const started = Promise.withResolvers(), late = Promise.withResolvers();
+    const net = { async get(path) {
+      if (path === 'members/c') return { s: 1 };
+      if (path === 'students/s') { started.resolve(); return late.promise; }
+      if (path === 'rika/log/x/a') return 'X';
+      if (path === 'rika/log/y/a') return 'Y';
+      return { a: true };
+    } };
+    const first = createRepo({ cache, net, now: Date.now }).loadClass('c');
+    await started.promise;
+    const other = separate ? createCache({ indexedDB }) : cache;
+    const fresh = { get: path => path === 'students/s' ? { uid: 'y' } : net.get(path) };
+    await createRepo({ cache: other, net: fresh, now: Date.now }).loadClass('c');
+    late.resolve({ uid: 'x' });
+    await first;
+    assert.deepEqual(stores.get('classes').get('c'), ['y']);
+    assert.deepEqual(await cache.getChunks('x'), {});
+    assert.deepEqual(await cache.getChunks('y'), { a: 'Y' });
+  });
+}
+
+test('同じ uid が残っても前の開始番号の書きこみはしない', async () => {
+  const { cache } = setup();
+  const generation = await cache.generation();
+  const seq = await cache.beginLoad('c');
+  const next = await cache.beginLoad('c');
+  assert.equal(next, seq + 1);
+  await cache.rememberClass('c', ['y'], next);
+  await cache.rememberClass('c', ['x'], seq);
+  await cache.putChunks('y', { a: 'Y' }, generation, { classId: 'c', seq: next });
+  await cache.putChunks('y', { a: 'X' }, generation, { classId: 'c', seq });
+  assert.deepEqual(await cache.getChunks('y'), { a: 'Y' });
+});
+
+test('開始番号を渡した名簿も消去後には戻さない', async () => {
+  const { cache, stores, indexedDB } = setup();
+  const seq = await cache.beginLoad('c');
+  await createCache({ indexedDB }).clear();
+  await cache.rememberClass('c', ['x'], seq);
+  assert.equal(stores.get('classes').has('c'), false);
 });

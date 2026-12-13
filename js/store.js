@@ -49,7 +49,14 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
 
   function update(changes) {
     Object.assign(state, changes);
-    for (const fn of listeners) fn(state);
+    for (const fn of listeners) {
+      try {
+        fn(state);
+      } catch (e) {
+        const type = [TypeError, RangeError, ReferenceError, SyntaxError, Error].find(t => e instanceof t);
+        console.error(type?.name ?? typeof e);
+      }
+    }
   }
 
   function selectUnit(unitId) {
@@ -69,9 +76,9 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
     }
     busy = true;
     const ready = state.status === 'ready';
-    update(ready ? { refreshing: true } : { status: 'loading', error: null });
     let changes, readingIndex = refreshIndex;
     try {
+      update(ready ? { refreshing: true } : { status: 'loading', error: null });
       if (refreshIndex) index = await source.loadIndex();
       readingIndex = false;
       const years = [...new Set(Object.values(index.classes).map(c => Number(c.year)))].sort((a, b) => b - a);
@@ -107,11 +114,16 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
         changes = { ...emptyState(), status: 'error', error: 'クラスがありません' };
       } else if (ready) {
         changes = { notices: ['読みこめなかったため、前の結果を出しています。'] };
+        if (!pending && pendingUnit && ['offline', 'server'].includes(kind)) {
+          changes.unitId = pendingUnit;
+          changes.analysis = analyze({ index: state.index, classData: state.classData, unitId: pendingUnit, now: now(), config });
+        }
       } else {
         changes = { status: 'error', error: 'データを読みこめませんでした。通信や授業ログのログインを確かめてください。' };
       }
+    } finally {
+      busy = false;
     }
-    busy = false;
     if (pending && index) {
       const next = pending;
       pending = null;

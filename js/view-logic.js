@@ -1,8 +1,7 @@
 import { CONFIG } from './config.js';
-import { conceptsOfUnit } from './map-data.js';
-import { problemDifficulty } from './score-logic.js';
-import { listStudents, groupOpps, buildWeeks, scoreStudent, unitScoreOf } from './analysis.js';
+import { CONCEPTS } from './map-data.js';
 
+const mapOrder = new Map(CONCEPTS.map((c, i) => [c.key, i]));
 const date = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
 export function formatDate(ms) {
@@ -27,8 +26,18 @@ export function evidenceLines(result) {
   return lines;
 }
 
-export function traceSentence(item, targetTitle) {
-  return `「${targetTitle}」のつまずきは、${item.unitTitle}の「${item.title}」が関係している可能性があります。再確認してみてください。`;
+export function groupTrace(traceOfStudent, concepts) {
+  const groups = new Map();
+  for (const c of concepts) {
+    for (const item of traceOfStudent[c.key] ?? []) {
+      if (!groups.has(item.key)) groups.set(item.key, { ...item, targets: [] });
+      const row = groups.get(item.key);
+      row.depth = Math.min(row.depth, item.depth);
+      row.targets.push(c.title);
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.targets.length - a.targets.length
+    || a.depth - b.depth || mapOrder.get(a.key) - mapOrder.get(b.key));
 }
 
 export function gapLabel(gap) {
@@ -42,17 +51,7 @@ export function rikaStatus(classData, student) {
   return student.usesRika ? 'ok' : 'unused';
 }
 
-// 難易度と週の範囲はクラス全体で決め、週末ごとに本人の点を出す
-export function studentTimeline(classData, index, sid, unitId, now, config = CONFIG, weeks) {
-  const students = listStudents(classData);
-  const { bySid, grouped } = groupOpps(classData, students, config);
-  if (!grouped[sid]) return [];
-  const difficulty = problemDifficulty(bySid, config, now);
-  const concepts = conceptsOfUnit(unitId);
-  const keys = concepts.map(c => c.key);
-  const range = weeks ?? buildWeeks({ students, concepts, grouped, keys, difficulty, now, config });
-  return range.map(({ end }) => {
-    const cells = scoreStudent(grouped[sid], keys, difficulty, Math.min(end, now), config);
-    return { end, score: unitScoreOf(cells, config).score };
-  });
+export function studentTimeline(analysis, sid) {
+  if (!Object.hasOwn(analysis.unitScores, sid)) return [];
+  return analysis.weeks.map(({ end, scores }) => ({ end, score: scores[sid] }));
 }

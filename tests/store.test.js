@@ -183,3 +183,32 @@ test('クラスの拒否後に次の選択が待っていても前の分析を�
   assert.equal(hidden, true);
   assert.equal(state.classId, 'b');
 });
+
+test('更新や組の変更の通信失敗では前の組で最後に選んだ単元を出す', async () => {
+  for (const method of ['loadIndex', 'loadClass']) {
+    const { store, source, state } = setup();
+    await store.start();
+    const { classData } = state;
+    source[method] = async () => { throw new SourceError(method === 'loadIndex' ? 'offline' : 'server'); };
+    const loading = method === 'loadIndex' ? store.refresh() : store.selectClass('b');
+    store.selectUnit('force');
+    await loading;
+    assert.deepEqual([state.classId, state.unitId, state.analysis.unitId], ['a', 'force', 'force']);
+    assert.equal(state.analysis.classData, classData);
+    assert.deepEqual(state.notices, ['読みこめなかったため、前の結果を出しています。']);
+    assert.equal(state.refreshing, false);
+  }
+});
+
+test('最初の描画に失敗しても他の購読先と次の更新が動く', async t => {
+  const { store, reads } = setup();
+  const errors = [], seen = [];
+  t.mock.method(console, 'error', (...args) => errors.push(args));
+  store.subscribe(() => { if (!reads.length) throw new TypeError('表示しない文'); });
+  store.subscribe(s => seen.push(s.status));
+  await store.start();
+  await store.refresh();
+  assert.deepEqual(reads, ['a', 'a']);
+  assert.equal(seen[0], 'loading');
+  assert.deepEqual(errors, [['TypeError']]);
+});
