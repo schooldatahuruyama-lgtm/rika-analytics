@@ -54,14 +54,15 @@ export function createCache({ indexedDB, config = CONFIG }) {
     return run('readonly', tx => tx.objectStore('meta').get('generation'), 'meta');
   }
 
-  function beginLoad(classId) {
+  function beginLoad(classId, started) {
     return run('readwrite', tx => {
       const meta = tx.objectStore('meta');
       const key = 'seq:' + classId;
       const generation = meta.get('generation');
       const previous = meta.get(key);
-      const next = {};
+      const next = { result: null };
       previous.onsuccess = () => {
+        if (started !== undefined && started !== generation.result) return;
         next.result = (previous.result ?? 0) + 1;
         meta.put(next.result, key);
         meta.put(generation.result, 'seqGeneration:' + classId);

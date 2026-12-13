@@ -153,8 +153,10 @@ export function createRepo({ net, cache, auth, now }) {
     return reused ? { log, reused } : { log, problem: failure };
   }
 
-  async function loadClass(classId, { saveLocal = true, generation: started = cache.generation() } = {}) {
-    const [generation, seq] = await Promise.all([started, cache.beginLoad(classId)]);
+  async function loadClass(classId, { saveLocal = true, generation: started } = {}) {
+    const [generation, seq] = await Promise.all([
+      started === undefined ? cache.generation() : started, cache.beginLoad(classId, started)
+    ]);
     const load = saveLocal && generation != null && seq != null ? { classId, seq } : null;
     const [roster, lessons, records] = await required([
       net.get('members/' + classId), net.get('lessons/' + classId), net.get('records/' + classId)

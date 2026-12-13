@@ -200,6 +200,15 @@ test('同じ uid が残っても前の開始番号の書きこみはしない', 
   assert.deepEqual(await cache.getChunks('y'), { a: 'Y' });
 });
 
+test('古い世代の読みこみは null を返し、開始番号を進めない', async () => {
+  const { cache } = setup();
+  const before = await cache.generation();
+  await cache.clear();
+  const seq = await cache.beginLoad('c', await cache.generation());
+  assert.equal(await cache.beginLoad('c', before), null);
+  assert.equal(await cache.beginLoad('c'), seq + 1);
+});
+
 test('開始番号を渡した名簿も消去後には戻さない', async () => {
   const { cache, stores, indexedDB } = setup();
   const seq = await cache.beginLoad('c');
@@ -286,6 +295,36 @@ test('別タブで一覧を読みこみ中に消した取り置きは次の更�
   assert.equal(stores.get('chunks').size, 0);
   assert.equal(stores.get('classes').size, 0);
   await b.refresh();
+  assert.deepEqual(stores.get('classes').get('b'), ['y']);
+  assert.deepEqual(await cache.getChunks('y'), { first: 'Y' });
+});
+
+test('消去後の更新中に別タブの古い一覧が届いても新しい名簿と取り置きを残す', async () => {
+  const { cache, stores, indexedDB } = setup();
+  const listing = Promise.withResolvers(), classes = Promise.withResolvers();
+  const reading = Promise.withResolvers(), roster = Promise.withResolvers();
+  let updating = false;
+  const a = teacherStore(cache, () => 'b', path => {
+    if (updating && path === 'members/b') { reading.resolve(); return roster.promise; }
+  });
+  const b = teacherStore(createCache({ indexedDB }), () => 'b', path => {
+    if (path === 'classes') { listing.resolve(); return classes.promise; }
+  });
+  await a.refresh();
+  const old = b.refresh();
+  await listing.promise;
+  await a.clearLocal();
+  updating = true;
+  const fresh = a.refresh();
+  await reading.promise;
+  classes.resolve({ b: { year: 2026 } });
+  await old;
+  assert.equal(b.state.status, 'ready');
+  assert.equal(b.state.classData.uids.s, 'y');
+  assert.equal(stores.get('classes').size, 0);
+  assert.equal(stores.get('chunks').size, 0);
+  roster.resolve({ s: 1 });
+  await fresh;
   assert.deepEqual(stores.get('classes').get('b'), ['y']);
   assert.deepEqual(await cache.getChunks('y'), { first: 'Y' });
 });
