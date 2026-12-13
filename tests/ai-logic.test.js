@@ -99,9 +99,10 @@ test('授業を日付順に番号づけ、伏せてから新しい振り返り�
 
 test('UTF-8 の大きさで古い振り返りから減らす', () => {
   const args = reflections();
-  const maxBodyBytes = Buffer.byteLength(JSON.stringify(buildClassData(args).data)) - 1;
+  const budget = Buffer.byteLength(JSON.stringify(buildClassData(args).data)) - 1;
+  const maxBodyBytes = budget + CONFIG.ai.tokenMax + CONFIG.ai.envelopeBytes;
   const { data } = buildClassData({ ...args, config: limits({ maxBodyBytes }) });
-  assert.ok(Buffer.byteLength(JSON.stringify(data)) <= maxBodyBytes);
+  assert.ok(Buffer.byteLength(JSON.stringify(data)) <= budget);
   assert.deepEqual(data.reflections.map(r => r.lesson), [1]);
   assert.equal(data.truncated, true);
 });
@@ -163,7 +164,7 @@ test('質問と新しい履歴は今回の呼び名で伏せ、保存した答�
   assert.match(data.question, /^（ID）/);
   assert.equal(data.history.length, 6);
   assert.equal(data.history[0].question, '7：生徒C');
-  assert.match(data.history[0].answer, /生徒C\s*ある生徒/);
+  assert.match(data.history[0].answer, /生徒C\s*（番）/);
 });
 
 test('教材と授業の題も伏せてから文字数を切る', async () => {
@@ -177,7 +178,7 @@ test('教材と授業の題も伏せてから文字数を切る', async () => {
   const { data } = buildClassData(args);
   for (const text of [data.unit.title, data.concepts[0].title, data.lessons[0].title, data.problems[0].text]) {
     assert.match(text, /^（ID）/);
-    assert.equal(text.length, CONFIG.ai.textMax);
+    assert.equal(text.length, CONFIG.ai.materialMax);
   }
 });
 
@@ -387,4 +388,17 @@ test('全員未測定の割合・前提の人数・個人の段階と点', () =>
   assert.equal(counts.none, 0);
   const student = buildStudentData({ ...args, sid: 's99-001' }).data;
   assert.ok(student.concepts.every(c => c.stage === 'unmeasured' && c.score === null));
+});
+
+test('整えた後に中身がなければ失敗、1つでもあれば残す', () => {
+  const empty = { question: ' ', answer: '' };
+  const group = { findings: [], nextLesson: [], reviewQuestions: [empty], improvements: [] };
+  const person = { findings: [], talk: [], tasks: [empty], feedback: { text: ' ' } };
+  assert.equal(cleanResult('class', group, {}), null);
+  assert.equal(cleanResult('student', person, {}), null);
+  assert.equal(cleanResult('ask', { answer: [{ text: ' ' }] }, {}), null);
+  const row = { question: '問い', answer: '答え' };
+  assert.equal(cleanResult('class', { ...group, reviewQuestions: [empty, row] }, {}).reviewQuestions.length, 1);
+  assert.equal(cleanResult('student', { ...person, tasks: [row] }, {}).tasks.length, 1);
+  assert.equal(cleanResult('student', { ...person, feedback: { text: '光' } }, {}).feedback.text, '光');
 });

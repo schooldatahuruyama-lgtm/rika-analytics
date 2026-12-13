@@ -114,6 +114,7 @@ function box(ctx, kind, sid) {
 
   function replaceResult(stored) {
     page.stored = stored;
+    page.unsaved = false;
     page.loadState = stored ? 'found' : 'empty';
     page.drafts.clear();
   }
@@ -162,23 +163,34 @@ function box(ctx, kind, sid) {
 
   async function send() {
     if (start.disabled || page.busy || !current()) return;
-    if (page.stored && !confirm('今の結果と、採用・却下の印が消えます。作り直しますか？')) return;
-    const base = build();
-    const request = ask ? buildAskData({ classRequest: base, question: page.question, history: page.history, numberOf }) : base;
-    if (!request) {
-      page.error = 'データが足りません';
-      controls();
-      return;
-    }
-    const { data, labels } = request;
-    const info = {
-      students: sid ? 1 : analysis.students.length,
-      chars: JSON.stringify(data).length,
-      truncated: (data.context ?? data).truncated
-    };
-    begin('confirm');
+    const createdAt = page.stored?.createdAt;
+    begin(ask ? 'confirm' : 'load');
     page.focus = start.dataset.focusKey;
     try {
+      if (!ask) {
+        const latest = await source.loadAi(kind, id, unitId);
+        if (!current()) return;
+        if (latest?.createdAt !== createdAt || page.unsaved) {
+          replaceResult(latest);
+          page.error = 'ほかの所で作られた案がありました。それを出しました。作り直すときは、もう一度押してください。';
+          return;
+        }
+        if (latest && !confirm('今の結果と、採用・却下の印が消えます。作り直しますか？')) return;
+        page.busy = 'confirm';
+        page.update();
+      }
+      const base = build();
+      const request = ask ? buildAskData({ classRequest: base, question: page.question, history: page.history, numberOf }) : base;
+      if (!request) {
+        page.error = 'データが足りません';
+        return;
+      }
+      const { data, labels } = request;
+      const info = {
+        students: sid ? 1 : analysis.students.length,
+        chars: JSON.stringify(data).length,
+        truncated: (data.context ?? data).truncated
+      };
       if (!await (ctx.confirmSend ?? confirmSend)(data, info) || !current()) return;
       page.error = '';
       page.busy = 'send';
@@ -192,8 +204,8 @@ function box(ctx, kind, sid) {
       }
       const answer = toStored(clean, labels, numberOf);
       const at = Date.now();
-      page.busy = 'save';
       if (ask) {
+        page.busy = 'save';
         const question = toStored(data.question, labels, numberOf);
         const entry = { at, id: 'q-' + crypto.randomUUID().replaceAll('-', ''), question, answer };
         page.loadState = 'found';
@@ -209,12 +221,24 @@ function box(ctx, kind, sid) {
       } else {
         replaceResult({ createdAt: at, result: answer, model });
         page.unsaved = true;
+        page.busy = 'load';
+        page.update();
+        const latest = await source.loadAi(kind, id, unitId);
+        if (!current()) return;
+        if (latest?.createdAt !== createdAt) {
+          page.error = 'ほかの所で案が作られていたので、この案は保存していません。保存するときは、作り直してください。';
+          return;
+        }
+        page.busy = 'save';
         page.update();
         await source.saveAi(kind, id, unitId, page.stored);
         page.unsaved = false;
       }
     } catch (error) {
-      page.error = page.busy === 'save' ? saveError : aiMessage(error?.kind);
+      if (page.busy === 'load') {
+        page.loadState = 'failed';
+        page.error = readError;
+      } else page.error = page.busy === 'save' ? saveError : aiMessage(error?.kind);
     } finally {
       end();
     }

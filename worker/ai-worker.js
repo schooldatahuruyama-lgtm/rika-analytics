@@ -1,6 +1,6 @@
 // Cloudflare にこのファイルだけを貼るため、CONFIG.ai と同じ値を置く。
 export const LIMITS = {
-  timeoutMs: 60000, maxBodyBytes: 200000, textMax: 400, reflectionsMaxStudents: 60, reflectionsMaxChars: 24000,
+  timeoutMs: 60000, maxBodyBytes: 200000, envelopeBytes: 200, textMax: 400, reflectionsMaxStudents: 60, reflectionsMaxChars: 24000,
   problemsMax: 20, wrongProblemsMax: 10, questionMax: 500, historyTurns: 6, chatKeep: 20,
   resultMaxChars: 60000, noteMax: 200,
   tokenMax: 4096, maxOutputTokens: 8192, materialMax: 200, conceptsMax: 100, weeksMax: 60, lessonsMax: 100,

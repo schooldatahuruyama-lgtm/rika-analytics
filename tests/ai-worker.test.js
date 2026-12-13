@@ -6,7 +6,8 @@ import { analyze } from '../js/analysis.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
 import { PROBLEMS } from '../js/problem-data.js';
 import { CONCEPTS } from '../js/map-data.js';
-import { maskText, buildClassData, buildStudentData, buildAskData } from '../js/ai-logic.js';
+import { maskText, buildClassData, buildStudentData, buildAskData, toStored } from '../js/ai-logic.js';
+import { createAiClient } from '../js/ai-client.js';
 import { LIMITS, handleAi } from '../worker/ai-worker.js';
 
 const now = 1796950800000;
@@ -351,5 +352,77 @@ test('誤答・さかのぼり・履歴の答えは上限まで受け付ける',
   ]) {
     assert.equal((await send({ payload: { token, kind, data: make(max) } })).status, 200);
     await fails({ payload: { token, kind, data: make(max + 1) } }, 400, 'bad', 0);
+  }
+});
+
+function manyLessons(count, people, title = '光') {
+  const members = {}, lessons = {}, records = {};
+  for (let i = 1; i <= people; i++) members['s' + i] = i;
+  for (let i = 0; i < count; i++) {
+    const date = new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10);
+    lessons[i] = { date, title, unitId: 'light' };
+    records[i] = Object.fromEntries(Object.keys(members).map(id => [id, { level: 3 }]));
+  }
+  const classData = { members, lessons, records };
+  return { classData, index, analysis: analyze({ classData, index, unitId: 'light', now }) };
+}
+
+test('保存した質問と回答の番号は目や英数字の前でも履歴に残さない', async () => {
+  for (const n of [3, 103]) {
+    const source = createDemoSource({ now: () => now });
+    const classRequest = buildClassData(manyLessons(1, 1));
+    const numberOf = () => n;
+    const answer = toStored({ answer: [{ kind: 'guess', text: '生徒A目線で考える', evidence: [] }] }, classRequest.labels, numberOf);
+    assert.equal(answer.answer[0].text, n + '番目線で考える');
+    const digits = String(n).split('').map(d => String.fromCharCode(0xff10 + Number(d))).join(' ');
+    const question = digits + '　番目、' + n + '番Ａ、999番';
+    await source.saveChat('class1', 'light', { id: 'q-test', at: now, question, answer });
+    const history = await source.loadChat('class1', 'light');
+    const { data } = buildAskData({ classRequest, history, question: '3番目', numberOf });
+    assert.equal(data.question, '3番目');
+    assert.doesNotMatch(JSON.stringify(data.history), /[0-9０-９]\s*番/);
+    assert.deepEqual(data.history, [{ question: '生徒A目、（番）Ａ、（番）', answer: '生徒A目線で考える' }]);
+    assert.equal((await send({ payload: { token, kind: 'ask', data } })).status, 200);
+  }
+});
+
+test('上限近くの依頼に最長の印を付けてクライアントから Worker に送れる', async () => {
+  const classRequest = buildClassData(manyLessons(60, LIMITS.reflectionsMaxStudents));
+  const client = createAiClient({
+    url: 'https://worker.invalid', auth: { token: () => token.padEnd(LIMITS.tokenMax, 'a') },
+    async fetch(url, options) {
+      const { value } = await send({ raw: options.body, payload: JSON.parse(options.body) });
+      return Response.json(value);
+    }
+  });
+  const request = buildAskData({ classRequest, question: '光'.repeat(LIMITS.questionMax) });
+  for (const [kind, data] of [['class', classRequest.data], ['ask', request.data]]) {
+    assert.ok(Buffer.byteLength(JSON.stringify(data)) > LIMITS.maxBodyBytes - 2 * LIMITS.tokenMax);
+    assert.deepEqual((await client.request(kind, data)).result, results[kind]);
+  }
+});
+
+test('教材・授業・項目の上限を超えても古い授業だけを外し、3種類とも Worker に通る', async () => {
+  const title = '題'.repeat(LIMITS.materialMax + 1);
+  const args = manyLessons(LIMITS.lessonsMax + 1, 1, title);
+  const a = args.analysis, first = a.concepts[0];
+  a.unit = { ...a.unit, title };
+  a.concepts = [first, ...Array(LIMITS.conceptsMax).fill(a.concepts[1])];
+  a.links = CONCEPTS.map(c => ({ kind: 'prereq', from: c.key, to: first.key }));
+  a.trace.s1 = { [first.key]: CONCEPTS.map(c => ({ ...c, depth: 1, stage: 'none', unitTitle: '光' })) };
+  const classRequest = buildClassData(args);
+  const student = buildStudentData({ ...args, sid: 's1' });
+  const ask = buildAskData({ classRequest, question: '光' });
+  for (const [kind, { data }] of [['class', classRequest], ['student', student], ['ask', ask]]) {
+    const d = data.context ?? data;
+    assert.equal(d.truncated, true);
+    assert.equal(d.unit.title.length, LIMITS.materialMax);
+    assert.equal(d.concepts.length, LIMITS.conceptsMax);
+    assert.equal((d.prereqs ?? d.trace).length, LIMITS.conceptsMax);
+    assert.equal(d.reflections.length, LIMITS.lessonsMax);
+    assert.equal(d.reflections[0].lesson, LIMITS.lessonsMax);
+    assert.equal(d.reflections.at(-1).lesson, 1);
+    if (d.lessons) assert.equal(d.lessons[0].index, 1);
+    assert.equal((await send({ payload: { token, kind, data } })).status, 200);
   }
 });

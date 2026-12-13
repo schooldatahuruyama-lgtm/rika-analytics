@@ -28,7 +28,7 @@ export function maskText(text, { names = [] } = {}) {
   return hideText(text, names);
 }
 
-function hideText(text, names, labels) {
+function hideText(text, names, labels, history = false) {
   if (typeof text !== 'string' || !text) return '';
   // 照合用の文字だけ半角にし、伏せない部分は元の表記を残す。
   const plain = plainText(text);
@@ -42,6 +42,13 @@ function hideText(text, names, labels) {
     else if (value.endsWith('組')) replacement = '（組）';
     else if (/^s/i.test(value)) replacement = '（ID）';
     spans.push({ start: match.index, end: match.index + value.length, replacement, number });
+  }
+  // 保存時に付けた番号は「目」の前でも残さない。全角の数字は照合用に半角になっている。
+  if (history) {
+    for (const match of plain.matchAll(/(?<!\d)(\d(?:\s*\d){0,2})\s*番/g)) {
+      spans.push({ start: match.index, end: match.index + match[0].length,
+        replacement: '（番）', number: match[1].replace(/\s/g, '') });
+    }
   }
   // 表示名が「組」などを含んでも、重なった範囲をまとめて伏せる。
   for (const name of names) {
@@ -63,7 +70,7 @@ function hideText(text, names, labels) {
     }
     // 表示名との重なりで末尾が変わる場合も、呼び名と英数字の連結を避ける。
     if (number && labels && offset === end && !/[a-z0-9]/i.test(plain.charAt(end))) {
-      result += labels.get(String(Number(number))) ?? 'ある生徒';
+      result += labels.get(String(Number(number))) ?? (history ? '（番）' : 'ある生徒');
     } else {
       result += replacement;
     }
@@ -97,46 +104,58 @@ const knownConcept = c => !!conceptByKey(c.key);
 const knownProblem = (p, key) => typeof p.problemId === 'string' && own(PROBLEMS, p.problemId)?.c === key;
 
 function material(ai, names) {
-  const text = value => cut(maskText(value, { names }), ai.textMax);
+  let truncated = false;
+  function text(value) {
+    const masked = maskText(value, { names });
+    if (masked.length > ai.materialMax) truncated = true;
+    return cut(masked, ai.materialMax);
+  }
+  function items(rows) {
+    if (rows.length > ai.conceptsMax) truncated = true;
+    return rows.slice(0, ai.conceptsMax);
+  }
   const unit = u => ({ title: text(u.title), grade: u.grade });
   const concept = c => ({ key: 'c:' + c.key, title: text(c.title) });
   const problem = (p, key) => ({ key: 'p:' + p.problemId, concept: 'c:' + key, text: text(p.text) });
-  return { text, unit, concept, problem };
+  return { text, unit, concept, problem, items, get truncated() { return truncated; } };
 }
 
 const weekData = (w, i) => ({ key: 'w:' + i, end: formatDate(w.end).replaceAll('/', '-') });
 
-function lessonsOf(analysis, classData, text, index) {
+function lessonsOf(analysis, classData, book, ai, index) {
   // 個人の依頼では、analyze で対応づけた単元を使う。
   const units = new Set(analysis.lessonUnits.filter(u => u.mapped === analysis.unitId).map(u => u.unitId));
-  return Object.entries(classData.lessons ?? {})
+  const all = Object.entries(classData.lessons ?? {})
     .filter(([, l]) => index ? rikaUnitOfLesson(l, index.units, index.cloudMap?.unitOf) === analysis.unitId : units.has(l.unitId))
-    .map(([id, l]) => ({ id, date: day(l.date), title: text(l.title) }))
+    .map(([id, l]) => ({ id, date: day(l.date), title: l.title }))
     .sort((a, b) => a.date.localeCompare(b.date));
+  // 古い授業を外しても、根拠には元の日付順の番号を使う。
+  const start = Math.max(0, all.length - ai.lessonsMax);
+  return all.slice(start).map((l, i) => ({ ...l, index: start + i, title: book.text(l.title) }));
 }
 
 // 新しい授業から詰める。自己評価は分析と同じ範囲の値だけを使う。
 function reflectionsOf(analysis, lessons, labels, ai, names, sid) {
-  const numbers = new Map(lessons.map((l, i) => [l.id, i]));
+  const byId = new Map(lessons.map(l => [l.id, l]));
   const rows = [];
   const ids = labels ? Object.values(labels.byLabel) : [sid];
   for (const id of ids) {
     const student = labels ? labels.bySid[id] : 'この生徒';
     for (const item of analysis.selfEval[id].lessons) {
-      const lesson = numbers.get(item.lessonId);
+      const lesson = byId.get(item.lessonId)?.index;
       if (lesson !== undefined) rows.push({ student, lesson, item });
     }
   }
   rows.sort((a, b) => b.lesson - a.lesson);
   const students = new Set(), reflections = [];
-  let truncated = false, remaining = ai.reflectionsMaxChars;
+  let truncated = lessons[0]?.index > 0, remaining = ai.reflectionsMaxChars;
   for (const { student, lesson, item } of rows) {
     if (!students.has(student) && students.size >= ai.reflectionsMaxStudents) {
       truncated = true;
       continue;
     }
     if (!remaining) { truncated = true; break; }
-    const { date, title } = lessons[lesson];
+    const { date, title } = byId.get(item.lessonId);
     const row = { key: 'r:' + student + ':' + lesson, lesson, level: item.level ?? null };
     if (labels) row.student = student;
     else Object.assign(row, { date, title });
@@ -154,17 +173,18 @@ function reflectionsOf(analysis, lessons, labels, ai, names, sid) {
 
 // 配列の末尾が一番古い。質問では履歴も含めた大きさで確かめる。
 function fitBody(data, ai) {
+  const limit = ai.maxBodyBytes - ai.tokenMax - ai.envelopeBytes;
   const context = data.context ?? data;
   const rows = context.reflections;
-  if (bytes(data) <= ai.maxBodyBytes) return true;
+  if (bytes(data) <= limit) return true;
   if (!rows.length) return false;
   rows.pop();
   context.truncated = true;
   let size = bytes(data);
-  while (size > ai.maxBodyBytes && rows.length) {
+  while (size > limit && rows.length) {
     size -= bytes(rows.pop()) + (rows.length ? 1 : 0);
   }
-  return size <= ai.maxBodyBytes;
+  return size <= limit;
 }
 
 function finish(data, ai, measured) {
@@ -180,10 +200,10 @@ export function buildClassData({ analysis, classData, index, config = CONFIG, ra
   const a = analysis;
   const names = classNames(index);
   const book = material(ai, names);
-  const items = a.concepts.filter(knownConcept);
+  const items = book.items(a.concepts.filter(knownConcept));
   if (!a.unit || !a.students.length) return null;
   const labels = studentLabels(a.students.map(s => s.sid), random);
-  const lessons = lessonsOf(a, classData, book.text, index);
+  const lessons = lessonsOf(a, classData, book, ai, index);
   const rates = new Map(a.weak.map(w => [w.key, w.understoodRate]));
   const concepts = items.map(c => ({
     ...book.concept(c), counts: a.distribution[c.key], understoodRate: rates.get(c.key) ?? null
@@ -192,15 +212,16 @@ export function buildClassData({ analysis, classData, index, config = CONFIG, ra
     ...book.problem(p, c.key), n: p.n, rate: p.rate
   }))).sort((x, y) => x.rate - y.rate).slice(0, ai.problemsMax);
   const keys = new Set(items.flatMap(c => linksOf(a.links, c.key).prereq));
-  const prereqs = [...keys].map(conceptByKey).filter(Boolean).map(c => {
+  const prereqs = book.items([...keys].map(conceptByKey).filter(Boolean)).map(c => {
     return { ...book.concept(c), unitTitle: book.text(unitById(c.unitId)?.title), counts: conceptSummary(a, c.key).distribution };
   });
   const data = {
     unit: book.unit(a.unit), concepts, problems, prereqs,
     weeks: a.weeks.map((w, i) => ({ ...weekData(w, i), avg: w.avg })),
-    lessons: lessons.map(({ date, title }, index) => ({ index, date, title })),
+    lessons: lessons.map(({ date, title, index }) => ({ index, date, title })),
     ...reflectionsOf(a, lessons, labels, ai, names)
   };
+  if (book.truncated) data.truncated = true;
   const request = finish(data, ai, a.overview.measured);
   if (!request) return null;
   labels.sent = new Set(data.reflections.map(r => r.student));
@@ -212,7 +233,7 @@ export function buildStudentData({ analysis, classData, sid, index, config = CON
   const a = analysis;
   const names = classNames(index);
   const book = material(ai, names);
-  const items = a.concepts.filter(knownConcept);
+  const items = book.items(a.concepts.filter(knownConcept));
   if (!a.unit || !own(a.cells, sid)) return null;
   const concepts = items.map(c => {
     const { stage, score, evidence } = a.cells[sid][c.key];
@@ -226,15 +247,17 @@ export function buildStudentData({ analysis, classData, sid, index, config = CON
     }
     if (wrong.size >= ai.wrongProblemsMax) break;
   }
-  const trace = groupTrace(a.trace[sid], items).filter(knownConcept).map(c => ({
+  const trace = book.items(groupTrace(a.trace[sid], items).filter(knownConcept)).map(c => ({
     ...book.concept(c), unitTitle: book.text(c.unitTitle), stage: c.stage, targets: c.targets.map(book.text)
   }));
+  const lessons = lessonsOf(a, classData, book, ai);
   const { avg, gap } = a.selfEval[sid];
   const data = {
     unit: book.unit(a.unit), concepts, wrongProblems: [...wrong.values()], trace,
     weeks: a.weeks.map((w, i) => ({ ...weekData(w, i), score: w.scores[sid] })),
-    selfEval: { avg, gap }, ...reflectionsOf(a, lessonsOf(a, classData, book.text), null, ai, names, sid)
+    selfEval: { avg, gap }, ...reflectionsOf(a, lessons, null, ai, names, sid)
   };
+  if (book.truncated) data.truncated = true;
   if (!data.truncated) delete data.truncated;
   return finish(data, ai, a.unitScores[sid].score !== null);
 }
@@ -276,8 +299,8 @@ export function buildAskData({ classRequest, question, history = [], numberOf, i
       const n = numberOf?.(sid);
       if (n != null) labels.set(String(n), label);
     }
-    const hide = text => hideText(text, names, labels);
-    const prompt = cut(hide(question).trim(), ai.questionMax);
+    const hide = text => hideText(text, names, labels, true);
+    const prompt = cut(hideText(question, names, labels).trim(), ai.questionMax);
     if (!prompt) return null;
     const turns = recent.map(turn => ({
       question: cut(hide(turn.question), ai.questionMax),
@@ -364,9 +387,9 @@ function readResult(kind, raw, data, config) {
   }
   if (kind === 'student') {
     const text = textOf(own(raw, 'feedback'), 'text');
-    if (!text) return null;
     result.feedback = { text };
   }
+  if (!result.feedback?.text && fields[kind].every(field => !result[field].length)) return null;
   return result;
 }
 
@@ -398,7 +421,14 @@ export function toStored(result, labels, numberOf) {
     }
     return value;
   }
-  return replace(result);
+  const stored = replace(result);
+  // 文字列だけを渡すのは保存用の質問。変換で長くなった呼び名は丸ごと外す。
+  if (typeof stored !== 'string' || stored.length <= CONFIG.ai.questionMax) return stored;
+  const max = CONFIG.ai.questionMax;
+  for (const match of stored.matchAll(/ある生徒|[0-9０-９]{1,3}\s*番/g)) {
+    if (match.index < max && match.index + match[0].length > max) return cut(stored, match.index);
+  }
+  return cut(stored, max);
 }
 
 export function evidenceLink(key) {
