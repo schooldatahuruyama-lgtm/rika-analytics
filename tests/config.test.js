@@ -20,6 +20,8 @@ test('CONFIG の主な値', () => {
   assert.deepEqual(CONFIG.excludedPhases, ['warmup', 'live']);
   assert.equal(CONFIG.refreshMs, 60000);
   assert.equal(CONFIG.auth.key, 'jugyolog:auth');
+  assert.equal(CONFIG.auth.refreshBeforeMs, 60000);
+  assert.equal(CONFIG.cache.version, 2);
   assert.equal(CONFIG.trace.maxDepth, 3);
 });
 

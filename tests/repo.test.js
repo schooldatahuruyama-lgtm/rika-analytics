@@ -1,19 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRepo, SourceError } from '../js/repo.js';
-import { createCache } from '../js/cache.js';
-import { CONFIG } from '../js/config.js';
 import { NetError } from '../js/net.js';
 
-const text = '{"h":[{"eid":"one"}],"x":[]}';
+const chunk = eid => JSON.stringify({ h: [{ eid }], x: [] });
+const text = chunk('one');
 function setup(extra = {}, uid = 'teacher') {
   const data = {
     'teacherList/teacher': true, classes: { c: { name: '組', year: 2026, createdAt: 0 } },
     'members/c': { a: 1, b: 2, c: 3 }, 'students/a': { uid: 'x' }, 'students/b': { uid: 'y' },
     'lessons/c': { l: { title: '光', materials: {} } },
     'records/c': { l: { a: { level: 3, ink: '絵' } } },
-    'rika/log/x': { old: true, next: true }, 'rika/log/x/next': text,
-    'rika/log/y': { first: true }, 'rika/log/y/first': text, ...extra
+    'rika/log/x': { old: true, next: true }, 'rika/log/x/next': chunk('two'),
+    'rika/log/y': { first: true }, 'rika/log/y/first': chunk('three'), ...extra
   };
   const calls = [], writes = [];
   const net = {
@@ -26,13 +25,16 @@ function setup(extra = {}, uid = 'teacher') {
     async remove(path) { writes.push([path]); }
   };
   const chunks = { x: { old: text } };
+  const remembered = [];
   const cache = {
+    generation: 0,
+    async rememberClass(id, ids) { remembered.push([id, ids]); return []; },
     async getChunks(id) { return { ...chunks[id] }; },
     async putChunks(id, values) { chunks[id] = { ...chunks[id], ...values }; },
-    async clear() { delete chunks.x; }
+    async clear() { this.generation++; for (const id of Object.keys(chunks)) delete chunks[id]; }
   };
   const repo = createRepo({ net, cache, auth: { uid: () => uid }, now: () => 123 });
-  return { repo, calls, writes, data, chunks };
+  return { repo, calls, writes, data, chunks, cache, remembered };
 }
 
 test('ログインと先生の確認より先に一覧を読まない', async () => {
@@ -49,12 +51,13 @@ test('マップだけ拒まれても一覧を読める', async () => {
   assert.deepEqual(index.classes.c, { name: '組', year: 2026 });
 });
 
-test('uid ごとに足りない分だけ読み、重複と不要な欄を除く', async () => {
+test('uid ごとに足りない分だけ読み、不要な欄を除く', async () => {
   const { repo, calls, data } = setup();
   const c = await repo.loadClass('c');
   assert.equal(c.uids.c, null);
   assert.ok(!Object.hasOwn(c.logs, 'c'));
-  assert.deepEqual(c.logs.a, { entries: [{ eid: 'one' }], bad: 0 });
+  assert.deepEqual(c.logs.a, { entries: [{ eid: 'one' }, { eid: 'two' }], bad: 0 });
+  assert.deepEqual(c.logs.b.entries, [{ eid: 'three' }]);
   assert.deepEqual(c.records.l.a, { level: 3 });
   assert.deepEqual(c.lessons.l, { title: '光' });
   await repo.loadClass('c');
@@ -100,60 +103,110 @@ test('先生のつながり・組みこみ・対応の書きこみ先と端末�
   assert.deepEqual(chunks, {});
 });
 
-test('IndexedDB が無い・開けないときは取り置かない', async () => {
-  for (const indexedDB of [null, { open() { throw new Error(); } }]) {
-    const cache = createCache({ indexedDB, config: CONFIG });
-    await cache.putChunks('x', { old: text });
-    assert.deepEqual(await cache.getChunks('x'), {});
-    await cache.dropExcept([]);
-    await cache.clear();
+test('別のかたまりでも同じ eid は 1 回だけ数える', async () => {
+  const { repo } = setup({ 'rika/log/x/next': text });
+  assert.deepEqual((await repo.loadClass('c')).logs.a.entries, [{ eid: 'one' }]);
+});
+
+test('名簿や記録の読みこみ中に消去したら書き戻さない', async () => {
+  for (const path of ['members/c', 'rika/log/x/next']) {
+    const { repo, data, chunks, calls, remembered } = setup();
+    const value = data[path];
+    const pending = Promise.withResolvers();
+    data[path] = pending.promise;
+    const loading = repo.loadClass('c');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(calls.some(([p]) => p === path));
+    await repo.clearLocal();
+    pending.resolve(value);
+    await loading;
+    assert.deepEqual(chunks, {});
+    if (path === 'members/c') assert.deepEqual(remembered, []);
   }
 });
 
-test('取り置きは uid ごとに読み足し、指定した uid だけ残せる', async () => {
-  const rows = new Map();
-  const store = {
-    get(uid) {
-      const request = { result: rows.get(uid) };
-      queueMicrotask(() => request.onsuccess?.());
-      return request;
-    },
-    put(value, uid) { rows.set(uid, value); },
-    delete(uid) { rows.delete(uid); },
-    clear() { rows.clear(); },
-    openKeyCursor() {
-      const keys = rows.keys();
-      const request = {};
-      function next() {
-        const item = keys.next();
-        request.result = item.done ? null : { key: item.value, continue: next };
-        request.onsuccess();
-      }
-      queueMicrotask(next);
-      return request;
-    }
-  };
-  const db = {
-    transaction() {
-      const tx = { objectStore: () => store };
-      setImmediate(() => tx.oncomplete());
-      return tx;
-    }
-  };
-  const indexedDB = {
-    open() {
-      const request = { result: db };
-      queueMicrotask(() => request.onsuccess());
-      return request;
-    }
-  };
-  const cache = createCache({ indexedDB, config: CONFIG });
-  await cache.putChunks('a', { first: 'A' });
-  await cache.putChunks('b', { first: 'B' });
-  await cache.putChunks('a', { second: 'C' });
-  await cache.dropExcept(['a']);
-  assert.deepEqual(await cache.getChunks('a'), { first: 'A', second: 'C' });
-  assert.deepEqual(await cache.getChunks('b'), {});
-  await cache.clear();
-  assert.deepEqual(await cache.getChunks('a'), {});
+test('消去できなければ local を伝える', async () => {
+  const { repo, cache } = setup();
+  cache.clear = async () => { throw new Error(); };
+  await assert.rejects(repo.clearLocal(), e => e instanceof SourceError && e.kind === 'local');
+});
+
+test('一覧を読んだあとの通信切れでは、一覧外の記録を使わない', async () => {
+  const { repo } = setup({
+    'rika/log/x': { fresh: true, next: true }, 'rika/log/x/fresh': chunk('fresh'),
+    'rika/log/x/next': new NetError('offline')
+  });
+  const c = await repo.loadClass('c');
+  assert.deepEqual(c.logs.a.entries, [{ eid: 'fresh' }]);
+  assert.deepEqual(c.problems, ['1番の理科クエストの記録を読みこめませんでした']);
+});
+
+test('通信切れの案内は取り置きを使えた場合だけ 1 回出す', async () => {
+  const { repo, chunks } = setup({ 'rika/log/x': new NetError('offline'), 'rika/log/y': new NetError('offline') });
+  const notice = '通信できないため、前に読みこんだ記録を出しています';
+  assert.deepEqual((await repo.loadClass('c')).problems, [notice, '2番の理科クエストの記録を読みこめませんでした']);
+  chunks.y = { first: chunk('three') };
+  assert.deepEqual((await repo.loadClass('c')).problems, [notice]);
+});
+
+test('uid 変更後に通信が切れても前の記録を使わない', async () => {
+  const { repo, data, remembered } = setup();
+  await repo.loadClass('c');
+  data['students/a'] = { uid: 'z' };
+  data['rika/log/z'] = new NetError('offline');
+  const c = await repo.loadClass('c');
+  assert.deepEqual(c.logs.a.entries, []);
+  assert.deepEqual(c.problems, ['1番の理科クエストの記録を読みこめませんでした']);
+  assert.deepEqual(remembered, [['c', ['x', 'y']], ['c', ['z', 'y']]]);
+});
+
+test('生徒情報の失敗は uid なしと分け、組の一覧を上書きしない', async () => {
+  for (const kind of ['denied', 'offline', 'server']) {
+    const { repo, remembered } = setup({ 'students/a': new NetError(kind) });
+    const c = await repo.loadClass('c');
+    assert.deepEqual(c.uids, { b: 'y', c: null });
+    assert.deepEqual(c.uidErrors, { a: kind });
+    assert.deepEqual(c.problems, ['1番の生徒の情報を読みこめませんでした']);
+    assert.equal(c.logs.b.entries.length, 1);
+    assert.deepEqual(remembered, []);
+  }
+});
+
+test('全員の生徒情報が読めないときだけ失敗し、空の組は覚える', async () => {
+  const { repo, data, remembered } = setup({ 'members/c': { a: 1 }, 'students/a': new NetError('denied') });
+  await assert.rejects(repo.loadClass('c'), e => e instanceof SourceError && e.kind === 'denied');
+  data['members/c'] = null;
+  assert.deepEqual((await repo.loadClass('c')).uidErrors, {});
+  assert.deepEqual(remembered, [['c', []]]);
+});
+
+test('文字でないかたまりは取り置かず、壊れた文字列は再取得しない', async () => {
+  const { repo, calls, chunks } = setup({
+    'rika/log/x': { broken: true, array: true, empty: true, number: true },
+    'rika/log/x/broken': '{', 'rika/log/x/array': [text], 'rika/log/x/number': 42
+  });
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual((await repo.loadClass('c')).logs.a, { entries: [], bad: 4 });
+  }
+  assert.deepEqual(chunks.x, { old: text, broken: '{' });
+  assert.equal(calls.filter(([p]) => p === 'rika/log/x/broken').length, 1);
+});
+
+test('継承する名前のかたまりも読み、取り置く', async () => {
+  const { repo, calls } = setup({
+    'rika/log/x': { constructor: true, ['__proto__']: true },
+    'rika/log/x/constructor': chunk('a'), 'rika/log/x/__proto__': chunk('b')
+  });
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual((await repo.loadClass('c')).logs.a.entries, [{ eid: 'a' }, { eid: 'b' }]);
+  }
+  assert.equal(calls.filter(([p]) => p.startsWith('rika/log/x/')).length, 2);
+});
+
+test('取り置きが壊れていて出せる解答がなければ番号で知らせる', async () => {
+  const { repo, chunks } = setup({ 'rika/log/x': new NetError('offline') });
+  chunks.x = { broken: '{' };
+  const c = await repo.loadClass('c');
+  assert.deepEqual(c.logs.a, { entries: [], bad: 1 });
+  assert.deepEqual(c.problems, ['1番の理科クエストの記録を読みこめませんでした']);
 });

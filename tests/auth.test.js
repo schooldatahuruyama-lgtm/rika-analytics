@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../js/config.js';
 import { AuthError, createAuth } from '../js/auth.js';
 
-function setup(saved, status = 200) {
+function setup(saved, status = 200, settings = CONFIG.auth) {
   let time = 0;
   const calls = [], writes = [];
   const storage = {
@@ -15,7 +15,7 @@ function setup(saved, status = 200) {
     calls.push({ url, ...options });
     return new Response(JSON.stringify({ user_id: 'u', id_token: 'token', expires_in: '3600' }), { status });
   };
-  const auth = createAuth({ storage, fetch, config: CONFIG, apiKey: 'key', now: () => time });
+  const auth = createAuth({ storage, fetch, config: { ...CONFIG, auth: settings }, apiKey: 'key', now: () => time });
   return { auth, calls, writes, setTime(t) { time = t; } };
 }
 
@@ -54,4 +54,20 @@ test('期限の 60 秒前に取り直す。保存は変えない', async () => {
   await Promise.all([auth.token(), auth.token()]);
   assert.equal(calls.length, 2);
   assert.deepEqual(writes, []);
+});
+
+test('通信例外に含まれる更新用の通行証を外に出さない', async () => {
+  const auth = createAuth({
+    storage: { getItem: () => saved }, now: () => 0,
+    fetch: async (url, options) => { throw new Error(options.body); }
+  });
+  await assert.rejects(auth.token(), e => e instanceof AuthError && e.message === 'offline');
+});
+
+test('更新の余裕は設定に従う', async () => {
+  const { auth, calls, setTime } = setup(saved, 200, { ...CONFIG.auth, refreshBeforeMs: 0 });
+  await auth.token();
+  setTime(3540000);
+  await auth.token();
+  assert.equal(calls.length, 1);
 });

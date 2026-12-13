@@ -1,4 +1,6 @@
 // 固定の種と架空の出席番号で練習用の記録を作る
+// ここの数は、判定の基準ではなく、架空のデータの中身
+import { pathToFileURL } from 'node:url';
 import { writeFile } from 'node:fs/promises';
 import { conceptsOfUnit, unitById } from '../../js/map-data.js';
 import { PROBLEMS } from '../../js/problem-data.js';
@@ -7,17 +9,6 @@ const baseDate = '2026-12-11';
 const year = 2026;
 const day = 86400000;
 const base = Date.parse(baseDate + 'T10:00:00+09:00');
-let seed = 99;
-function random() {
-  seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
-  return seed / 2 ** 32;
-}
-
-const index = {
-  classes: {}, units: {}, classUnit: {},
-  cloudMap: { links: {}, removed: {}, unitOf: {} }, mapWritable: true
-};
-const classes = {};
 const notes = {
   light: [
     ['光の進み方', '穴を一直線にしたときだけ光が見えた。', '霧の日はどうして光の道が見えるのかな。'],
@@ -47,68 +38,84 @@ function makeLessons(unitId, extra) {
   return lessons;
 }
 
-// 先頭の項目は初めの 2 問を難しくする。ほかの項目は人と項目で正答率を変える
-function answers(number, i) {
-  if (number <= 3) return [true, true, true, true];
-  if (number === 4) return [false, false, true, true];
-  if (number <= 6) return [false, false, false, false];
-  if (number === 7) return [true];
-  const rate = random();
-  return Array.from({ length: 4 }, (_, j) => (i !== 0 || j >= 2) && random() < rate);
-}
-
-function makeLog(sid, number, groups) {
-  const h = [];
-  for (const [i, { conceptId, ids }] of groups.entries()) {
-    const start = 39 - Math.round(i * 24 / (groups.length - 1));
-    const days = number === 3 ? [3, 2, 1, 0] : [start, start - 1, start - 8, start - 15];
-    for (const [j, correct] of answers(number, i).entries()) {
-      const problemId = ids[j % ids.length];
-      h.push({
-        eid: sid + '-' + h.length, at: new Date(base - days[j] * day + i * 60000).toISOString(),
-        sessionId: sid + '-' + days[j], attempt: 1, stageId: problemId.split('-').slice(0, -1).join('-'),
-        problemId, conceptId, correct, phase: j < 2 ? 'main' : 'review'
-      });
-    }
+export function buildDemoFileText() {
+  let seed = 99;
+  function random() {
+    seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+    return seed / 2 ** 32;
   }
-  if (sid === 's99-009') h[0].conceptId = 'demo-extra';
-  const texts = [JSON.stringify({ h, x: [] })];
-  if (sid === 's99-008') texts.push('{');
-  return texts;
-}
 
-let serial = 0;
-function makeClass(classId, name, unitId, count) {
-  index.classes[classId] = { year, name };
-  index.units[unitId] = { year, name: unitById(unitId).title, order: 1 };
-  index.classUnit[classId] = unitId;
-  const groups = conceptsOfUnit(unitId).map(c => ({
-    conceptId: c.conceptId,
-    ids: Object.keys(PROBLEMS).filter(id => PROBLEMS[id].c === c.key && !id.includes('-w'))
-  }));
-  const lessons = makeLessons(unitId, unitId === 'light');
-  const members = {}, uids = {}, records = {}, logs = {};
-  for (let number = 1; number <= count; number++) {
-    const suffix = String(++serial).padStart(3, '0');
-    const sid = 's99-' + suffix;
-    members[sid] = number;
-    uids[sid] = number === 16 ? null : 'demo-uid-' + suffix;
-    if (uids[sid]) logs[sid] = makeLog(sid, number, groups);
-    for (const [i, [, learned, question]] of notes[unitId].entries()) {
-      const id = 'lesson' + i;
-      const level = number === 1 ? 2 : number === 5 ? 4 : number === 7 ? 3 : 2 + Math.floor(random() * 3);
-      const updatedAt = Date.parse(lessons[id].date + 'T11:00:00+09:00');
-      const row = (records[id] ??= {});
-      row[sid] = { level, updatedAt };
-      if ((number + i) % 3 === 0) Object.assign(row[sid], { learned, question });
-    }
+  const index = {
+    classes: {}, units: {}, classUnit: {},
+    cloudMap: { links: {}, removed: {}, unitOf: {} }, mapWritable: true
+  };
+  const classes = {};
+  // 先頭の項目は初めの 2 問を難しくする。ほかの項目は人と項目で正答率を変える
+  function answers(number, i) {
+    if (number <= 3) return [true, true, true, true];
+    if (number === 4) return [false, false, true, true];
+    if (number <= 6) return [false, false, false, false];
+    if (number === 7) return [true];
+    const rate = random();
+    return Array.from({ length: 4 }, (_, j) => (i !== 0 || j >= 2) && random() < rate);
   }
-  classes[classId] = { classId, loadedAt: base, members, uids, lessons, records, logs, problems: [] };
+
+  function makeLog(sid, number, groups) {
+    const h = [];
+    for (const [i, { conceptId, ids }] of groups.entries()) {
+      const start = 39 - Math.round(i * 24 / (groups.length - 1));
+      const days = number === 3 ? [3, 2, 1, 0] : [start, start - 1, start - 8, start - 15];
+      for (const [j, correct] of answers(number, i).entries()) {
+        const problemId = ids[j % ids.length];
+        h.push({
+          eid: sid + '-' + h.length, at: new Date(base - days[j] * day + i * 60000).toISOString(),
+          sessionId: sid + '-' + days[j], attempt: 1, stageId: problemId.split('-').slice(0, -1).join('-'),
+          problemId, conceptId, correct, phase: j < 2 ? 'main' : 'review'
+        });
+      }
+    }
+    if (sid === 's99-009') h[0].conceptId = 'demo-extra';
+    const texts = [JSON.stringify({ h, x: [] })];
+    if (sid === 's99-008') texts.push('{');
+    return texts;
+  }
+
+  let serial = 0;
+  function makeClass(classId, name, unitId, count) {
+    index.classes[classId] = { year, name };
+    index.units[unitId] = { year, name: unitById(unitId).title, order: 1 };
+    index.classUnit[classId] = unitId;
+    const groups = conceptsOfUnit(unitId).map(c => ({
+      conceptId: c.conceptId,
+      ids: Object.keys(PROBLEMS).filter(id => PROBLEMS[id].c === c.key && !id.includes('-w'))
+    }));
+    const lessons = makeLessons(unitId, unitId === 'light');
+    const members = {}, uids = {}, records = {}, logs = {};
+    for (let number = 1; number <= count; number++) {
+      const suffix = String(++serial).padStart(3, '0');
+      const sid = 's99-' + suffix;
+      members[sid] = number;
+      uids[sid] = number === 16 ? null : 'demo-uid-' + suffix;
+      if (uids[sid]) logs[sid] = makeLog(sid, number, groups);
+      for (const [i, [, learned, question]] of notes[unitId].entries()) {
+        const id = 'lesson' + i;
+        const level = number === 1 ? 2 : number === 5 ? 4 : number === 7 ? 3 : 2 + Math.floor(random() * 3);
+        const updatedAt = Date.parse(lessons[id].date + 'T11:00:00+09:00');
+        const row = (records[id] ??= {});
+        row[sid] = { level, updatedAt };
+        if ((number + i) % 3 === 0) Object.assign(row[sid], { learned, question });
+      }
+    }
+    classes[classId] = { classId, loadedAt: base, members, uids, lessons, records, logs, problems: [] };
+  }
+
+  makeClass('class1', '1年1組', 'light', 16);
+  makeClass('class2', '2年1組', 'electricity', 14);
+  index.units.tools = { year, name: '暮らしの中の道具', order: 2 };
+  const data = JSON.stringify({ index, classes, baseDate }, null, 2);
+  return '// tools/dummy/make-demo.mjs が作った練習用の記録。手で直さない。\nexport const DEMO = ' + data + ';\n';
 }
 
-makeClass('class1', '1年1組', 'light', 16);
-makeClass('class2', '2年1組', 'electricity', 14);
-index.units.tools = { year, name: '暮らしの中の道具', order: 2 };
-const data = JSON.stringify({ index, classes, baseDate }, null, 2);
-await writeFile(new URL('../../js/demo/demo-data.js', import.meta.url),
-  '// tools/dummy/make-demo.mjs が作った練習用の記録。手で直さない。\nexport const DEMO = ' + data + ';\n');
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await writeFile(new URL('../../js/demo/demo-data.js', import.meta.url), buildDemoFileText());
+}

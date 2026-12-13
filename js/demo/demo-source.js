@@ -16,6 +16,7 @@ export function createDemoSource({ now }) {
     if (!Object.hasOwn(DEMO.classes, classId)) throw new SourceError('server');
     const data = structuredClone(DEMO.classes[classId]);
     data.loadedAt = now();
+    data.uidErrors = {};
     const offset = Date.parse(dayInJapan.format(data.loadedAt)) - Date.parse(DEMO.baseDate);
     const shift = date => new Date(Date.parse(date) + offset).toISOString();
     for (const lesson of Object.values(data.lessons)) lesson.date = shift(lesson.date).split('T')[0];

@@ -31,3 +31,8 @@ test('拒否・サーバーの異常・通信切れ・時間切れを区別す�
   await assert.rejects(net((url, { signal }) => new Promise((resolve, reject) =>
     signal.addEventListener('abort', reject)), 1).get('a'), { kind: 'offline' });
 });
+
+test('通行証入りの URL を含む通信例外を外に出さない', async () => {
+  const db = net(async url => { throw new Error(url); });
+  await assert.rejects(db.get('a'), e => e instanceof NetError && e.message === 'offline');
+});

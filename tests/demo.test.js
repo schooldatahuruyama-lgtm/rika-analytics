@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { buildDemoFileText } from '../tools/dummy/make-demo.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from '../js/analysis.js';
@@ -17,6 +19,7 @@ test('練習用の 2 クラスを分析でき、すべての例がある', async
   const cases = [];
   for (const [classId, { name, year }] of Object.entries(index.classes)) {
     const classData = await source.loadClass(classId);
+    assert.deepEqual(classData.uidErrors, {});
     const unitId = index.classUnit[classId];
     const a = analyze({ classData, index, unitId, now: now() });
     cases.push(a);
@@ -67,4 +70,12 @@ test('授業・振り返り・履歴を同じ日数ずらし、マップの変�
   await source.setUnitOf('u', null);
   assert.deepEqual((await source.loadIndex()).cloudMap.links, {});
   assert.deepEqual((await original.loadIndex()).cloudMap, index.cloudMap);
+});
+
+test('練習データは何度作っても収録版と同じで 400000 バイト以下', async () => {
+  const file = await readFile(new URL('../js/demo/demo-data.js', import.meta.url), 'utf8');
+  const text = buildDemoFileText();
+  assert.ok(Buffer.byteLength(text) <= 400000);
+  assert.ok(text === file);
+  assert.ok(buildDemoFileText() === file);
 });

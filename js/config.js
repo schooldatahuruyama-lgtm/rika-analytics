@@ -37,9 +37,10 @@ export const CONFIG = {
     key: 'jugyolog:auth',     // 授業ログのログイン情報（読むだけ）
     tokenUrl: 'https://securetoken.googleapis.com/v1/token',
     jugyoUrl: 'https://schooldatahuruyama-lgtm.github.io/jugyo-log/',
-    timeoutMs: 10000
+    timeoutMs: 10000,
+    refreshBeforeMs: 60000
   },
-  cache: { dbName: 'rika-analytics', version: 1 }
+  cache: { dbName: 'rika-analytics', version: 2 }
 };
 
 // 理解度の段階（id・表示名・ますに入れる 1 文字）

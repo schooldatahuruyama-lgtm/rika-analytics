@@ -48,7 +48,7 @@ export function createAuth({ storage, fetch, config = CONFIG, apiKey = FIREBASE.
       if (read() !== current) throw new AuthError('signed-out');
       const expiry = new Date(now());
       expiry.setUTCSeconds(expiry.getUTCSeconds() + seconds);
-      current.refreshAt = expiry.setUTCMinutes(expiry.getUTCMinutes() - 1);
+      current.refreshAt = expiry.getTime() - config.auth.refreshBeforeMs;
       current.token = data.id_token;
       return current.token;
     } catch (e) {

@@ -11,8 +11,15 @@ const table = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 const mapValues = (obj, fn) => Object.fromEntries(Object.entries(table(obj)).map(([k, v]) => [k, fn(v)]));
 const pick = fields => value => Object.fromEntries(Object.entries(table(value)).filter(([k]) => fields.includes(k)));
 
+function parseText(text) {
+  return typeof text === 'string' ? parseChunk(text) : { entries: [], bad: 1 };
+}
+
 export function readChunks(texts) {
-  const chunks = texts.map(parseChunk);
+  return mergeChunks(texts.map(parseText));
+}
+
+function mergeChunks(chunks) {
   return {
     entries: mergeEntries(chunks.map(c => c.entries)),
     bad: chunks.reduce((n, c) => n + c.bad, 0)
@@ -67,52 +74,81 @@ export function createRepo({ net, cache, auth, now }) {
     };
   }
 
-  async function readLog(uid, number) {
+  async function readLog(uid, number, generation) {
     const path = 'rika/log/' + uid;
     const cached = await cache.getChunks(uid);
     const added = Object.create(null);
+    const failure = `${number}番の理科クエストの記録を読みこめませんでした`;
+    let names, offline = false, bad = 0;
     try {
-      const names = Object.keys(table(await net.get(path, { shallow: true })));
+      names = Object.keys(table(await net.get(path, { shallow: true })));
       for (const name of names) {
         if (Object.hasOwn(cached, name)) continue;
         const text = await net.get(path + '/' + name);
-        if (text !== null) added[name] = text;
+        if (typeof text === 'string') added[name] = text;
+        else bad++;
       }
-      const chunks = { ...cached, ...added };
-      return { log: readChunks(names.filter(k => Object.hasOwn(chunks, k)).map(k => chunks[k])) };
     } catch (e) {
-      if (e.kind === 'offline') {
-        return {
-          log: readChunks(Object.values({ ...cached, ...added })),
-          problem: '通信できないため、前に読みこんだ記録を出しています'
-        };
-      }
-      if (e.kind !== 'denied' && e.kind !== 'server') throw e;
-      return { problem: `${number}番の理科クエストの記録を読みこめませんでした` };
+      if (e.kind === 'denied' || e.kind === 'server') return { problem: failure };
+      if (e.kind !== 'offline') throw e;
+      offline = true;
+      names ??= Object.keys(cached);
     } finally {
-      if (Object.keys(added).length) await cache.putChunks(uid, added);
+      if (generation === cache.generation && Object.keys(added).length) {
+        await cache.putChunks(uid, added, generation);
+      }
     }
+    const chunks = [];
+    let reused = false;
+    for (const name of names) {
+      if (Object.hasOwn(cached, name)) {
+        const chunk = parseText(cached[name]);
+        if (chunk.entries.length) reused = true;
+        chunks.push(chunk);
+      } else if (Object.hasOwn(added, name)) {
+        chunks.push(parseChunk(added[name]));
+      }
+    }
+    const log = mergeChunks(chunks);
+    log.bad += bad;
+    if (!offline) return { log };
+    return { log, problem: reused ? '通信できないため、前に読みこんだ記録を出しています' : failure };
   }
 
   async function loadClass(classId) {
+    const generation = cache.generation;
     const [roster, lessons, records] = await Promise.all([
       net.get('members/' + classId), net.get('lessons/' + classId), net.get('records/' + classId)
     ]);
     const members = table(roster);
     const students = await Promise.all(Object.keys(members).map(async sid => {
-      const { uid } = table(await net.get('students/' + sid));
-      return [sid, typeof uid === 'string' && uid ? uid : null];
+      try {
+        const { uid } = table(await net.get('students/' + sid));
+        return { sid, uid: typeof uid === 'string' && uid ? uid : null };
+      } catch (e) {
+        if (!['offline', 'denied', 'server'].includes(e.kind)) throw e;
+        return { sid, error: e.kind };
+      }
     }));
-    const results = await Promise.all(students.map(async ([sid, uid]) =>
-      uid ? readLog(uid, members[sid]) : {}));
+    const failed = students.filter(s => s.error);
+    if (failed.length && failed.length === students.length) throw new SourceError(failed[0].error);
+    const uidErrors = Object.fromEntries(failed.map(s => [s.sid, s.error]));
+    const uids = Object.fromEntries(students.filter(s => !s.error).map(s => [s.sid, s.uid]));
+    if (!failed.length && generation === cache.generation) {
+      await cache.rememberClass(classId, Object.values(uids).filter(Boolean), generation);
+    }
+    const results = await Promise.all(students.map(async ({ sid, uid, error }) => {
+      if (error) return { problem: `${members[sid]}番の生徒の情報を読みこめませんでした` };
+      return uid ? readLog(uid, members[sid], generation) : {};
+    }));
     const logs = [], problems = new Set();
     for (const [i, { log, problem }] of results.entries()) {
-      if (log) logs.push([students[i][0], log]);
+      if (log) logs.push([students[i].sid, log]);
       if (problem) problems.add(problem);
     }
     const record = pick(['memo', 'learned', 'question', 'level', 'updatedAt']);
     return {
-      classId, loadedAt: now(), members, uids: Object.fromEntries(students),
+      classId, loadedAt: now(), members, uids, uidErrors,
       lessons: mapValues(lessons, pick(['date', 'title', 'unitId'])),
       records: mapValues(records, rows => mapValues(rows, record)),
       logs: Object.fromEntries(logs), problems: [...problems]
@@ -126,6 +162,13 @@ export function createRepo({ net, cache, auth, now }) {
 
   return {
     demo: false, loadIndex: asSource(loadIndex), loadClass: asSource(loadClass),
-    ...mapActions(write, now), clearLocal: asSource(() => cache.clear())
+    ...mapActions(write, now),
+    async clearLocal() {
+      try {
+        await cache.clear();
+      } catch {
+        throw new SourceError('local');
+      }
+    }
   };
 }
