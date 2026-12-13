@@ -1,0 +1,259 @@
+// 画面用の結果を 1 つ作る。DOM・通信・Date.now() は使わない（now は引数）。
+import { CONFIG } from './config.js';
+import { unitById, conceptsOfUnit, conceptByKey, keyOfConceptId } from './map-data.js';
+import { PROBLEMS } from './problem-data.js';
+import { LINKS } from './map-links.js';
+import { mergeLinks, traceBack, rikaUnitOfLesson } from './map-logic.js';
+import { toOpps } from './log-logic.js';
+import { problemDifficulty, scoreConcept, scoreUnit, stageCounts } from './score-logic.js';
+
+const DAY = 86400000;
+const MAX_WEEKS = 12;
+const MAX_ANSWERS = 300;
+const label = n => `${n}番`;
+const isUnmeasured = r => r.stage === 'unmeasured';
+const isUnderstood = r => ['understood', 'retained', 'applied'].includes(r.stage);
+const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+// 出席番号の順の生徒
+function listStudents(classData) {
+  return Object.entries(classData.members ?? {})
+    .map(([sid, number]) => ({ sid, number, label: label(number), usesRika: classData.uids?.[sid] != null }))
+    .sort((a, b) => a.number - b.number);
+}
+
+// 生徒ごとに、出題を項目の鍵でまとめる（1 回だけ）。bad は読めなかった記録の数
+function groupOpps(classData, students, config) {
+  const bySid = {};
+  const grouped = {};
+  const bad = {};
+  for (const st of students) {
+    const log = classData.logs?.[st.sid];
+    const r = toOpps(log?.entries ?? [], keyOfConceptId, config);
+    bySid[st.sid] = r.opps;
+    bad[st.sid] = (log?.bad ?? 0) + r.bad;
+    const g = (grouped[st.sid] = {});
+    for (const o of r.opps) (g[o.conceptKey] ||= []).push(o);
+  }
+  return { bySid, grouped, bad };
+}
+
+// 1 人の、指定した項目の結果（opps の無い項目は未測定）
+function scoreStudent(grouped, keys, difficulty, now, config) {
+  const out = {};
+  for (const k of keys) out[k] = scoreConcept(grouped[k] ?? [], difficulty, now, config);
+  return out;
+}
+
+// 単元の点（項目の結果から）
+const unitScoreOf = (cells, config) => scoreUnit(Object.values(cells), config);
+
+function buildOverview(students, grouped, keys, unitScores) {
+  let n = 0, ok = 0, fn = 0, fok = 0;
+  for (const st of students) {
+    for (const k of keys) {
+      for (const o of grouped[st.sid][k] ?? []) {
+        n++; if (o.value > 0) ok++;
+        if (!o.retry) { fn++; if (o.value > 0) fok++; }
+      }
+    }
+  }
+  const pct = (a, b) => (b ? Math.round(a / b * 100) : null);
+  const measured = students.filter(s => unitScores[s.sid].score !== null).length;
+  return { rate: pct(ok, n), firstTryRate: pct(fok, fn), measured, total: students.length };
+}
+
+function buildWeak(concepts, cells, students) {
+  const out = [];
+  for (const c of concepts) {
+    const rs = students.map(s => cells[s.sid][c.key]).filter(r => !isUnmeasured(r));
+    if (rs.length < 3) continue;
+    const understoodRate = Math.round(rs.filter(isUnderstood).length / rs.length * 100);
+    out.push({ key: c.key, title: c.title, understoodRate });
+  }
+  return out.sort((a, b) => a.understoodRate - b.understoodRate);
+}
+
+// 項目ごとの問題の正答率（低い順）
+function buildProblems(concepts, students, grouped, difficulty) {
+  const out = {};
+  for (const c of concepts) {
+    const ids = new Set();
+    for (const st of students) for (const o of grouped[st.sid][c.key] ?? []) ids.add(o.problemId);
+    out[c.key] = [...ids].filter(id => difficulty[id])
+      .map(id => ({ problemId: id, text: PROBLEMS[id]?.t ?? '', n: difficulty[id].n, rate: difficulty[id].rate, hard: difficulty[id].hard }))
+      .sort((a, b) => a.rate - b.rate);
+  }
+  return out;
+}
+
+// 自己評価（その単元に結ばれた授業の level）
+function buildSelfEval(classData, index, unitId, students, unitScores, config) {
+  const lessons = Object.entries(classData.lessons ?? {})
+    .filter(([, l]) => rikaUnitOfLesson(l, index.units, index.cloudMap?.unitOf) === unitId)
+    .sort((a, b) => (a[1].date < b[1].date ? -1 : a[1].date > b[1].date ? 1 : 0));
+  const gapPoints = config.insight.gapPoints;
+  const out = {};
+  for (const st of students) {
+    const items = [];
+    for (const [lessonId, l] of lessons) {
+      const r = classData.records?.[lessonId]?.[st.sid];
+      if (!r) continue;
+      items.push({ lessonId, date: l.date, title: l.title, level: r.level, learned: r.learned, question: r.question, memo: r.memo });
+    }
+    const levels = items.map(i => i.level).filter(v => typeof v === 'number');
+    const avg = levels.length ? Math.round((mean(levels) - 1) / 3 * 100) : null;
+    const score = unitScores[st.sid].score;
+    let gap = null;
+    if (avg !== null && score !== null) {
+      if (avg - score >= gapPoints) gap = 'over';
+      else if (score - avg >= gapPoints) gap = 'under';
+    }
+    out[st.sid] = { avg, count: levels.length, gap, lessons: items };
+  }
+  return out;
+}
+
+// 手助けが要りそうな生徒と、未測定が多い生徒
+function buildInsights({ students, concepts, cells, unitScores, selfEval, grouped, keys, difficulty, now, config }) {
+  const ins = config.insight;
+  const support = [];
+  const unmeasuredMany = [];
+  if (!concepts.length) return { support, unmeasuredMany };
+  for (const st of students) {
+    const rs = Object.values(cells[st.sid]);
+    const unm = rs.filter(isUnmeasured).length;
+    if (unm / rs.length >= ins.manyUnmeasuredRatio || !st.usesRika) {
+      unmeasuredMany.push({ sid: st.sid, label: st.label, measured: rs.length - unm, total: rs.length });
+      continue;
+    }
+    const reasons = [];
+    const none = rs.filter(r => r.stage === 'none').length;
+    if (none >= ins.supportNoneConcepts) reasons.push(`未理解の項目が ${none} つあります`);
+    const before = unitScoreOf(scoreStudent(grouped[st.sid], keys, difficulty, now - ins.dropDays * DAY, config), config).score;
+    const cur = unitScores[st.sid].score;
+    if (before !== null && cur !== null && before - cur >= ins.dropPoints) {
+      reasons.push(`この ${ins.dropDays / 7} 週間で点が ${before - cur} 下がりました`);
+    }
+    const recent = selfEval[st.sid].lessons.filter(l => typeof l.level === 'number').slice(-ins.lowSelfEvalRun).reverse();
+    if (recent.length === ins.lowSelfEvalRun && recent.every(l => l.level <= 2)) {
+      reasons.push(`自己評価が ${ins.lowSelfEvalRun} 回続けて低くなっています`);
+    }
+    if (reasons.length) support.push({ sid: st.sid, label: st.label, reasons });
+  }
+  return { support, unmeasuredMany };
+}
+
+// 未理解・部分理解の項目の前提をさかのぼる
+function buildTrace(students, concepts, cells, all, links, maxDepth) {
+  const out = {};
+  for (const st of students) {
+    const t = (out[st.sid] = {});
+    for (const c of concepts) {
+      if (!['none', 'partial'].includes(cells[st.sid][c.key].stage)) continue;
+      t[c.key] = traceBack(links, c.key, maxDepth)
+        .map(x => ({ key: x.key, depth: x.depth, stage: all[st.sid][x.key]?.stage ?? 'unmeasured' }))
+        .filter(x => ['none', 'partial', 'unmeasured'].includes(x.stage))
+        .map(x => {
+          const c2 = conceptByKey(x.key);
+          return { key: x.key, title: c2.title, unitTitle: unitById(c2.unitId)?.title ?? '', depth: x.depth, stage: x.stage };
+        });
+    }
+  }
+  return out;
+}
+
+// その時刻の日曜 23:59:59.999（端末の時間帯）
+function weekEnd(ts) {
+  const d = new Date(ts);
+  d.setDate(d.getDate() + (7 - d.getDay()) % 7);
+  d.setHours(23, 59, 59, 999);
+  return d.getTime();
+}
+
+// 週ごとの移り変わり。難易度は使いまわす
+function buildWeeks({ students, concepts, grouped, keys, difficulty, now, config }) {
+  let first = Infinity;
+  for (const st of students) for (const k of keys) for (const o of grouped[st.sid][k] ?? []) first = Math.min(first, o.at);
+  if (!concepts.length || first > now) return [];
+  const ends = [];
+  const last = weekEnd(now);
+  for (let e = weekEnd(first); e <= last; ) {
+    ends.push(e);
+    const d = new Date(e); d.setDate(d.getDate() + 7); e = d.getTime();
+  }
+  return ends.slice(-MAX_WEEKS).map(end => {
+    const t = Math.min(end, now);
+    const results = [];
+    const scores = [];
+    for (const st of students) {
+      const cells = scoreStudent(grouped[st.sid], keys, difficulty, t, config);
+      results.push(...Object.values(cells));
+      const s = unitScoreOf(cells, config).score;
+      if (s !== null) scores.push(s);
+    }
+    return { end, avg: scores.length ? Math.round(mean(scores)) : null, counts: stageCounts(results) };
+  });
+}
+
+export function analyze({ classData, index, unitId, now, config = CONFIG }) {
+  const unitRaw = unitById(unitId);
+  const unit = unitRaw ? { id: unitRaw.id, title: unitRaw.title, grade: unitRaw.grade, field: unitRaw.field, hasContent: unitRaw.hasContent } : null;
+  const concepts = conceptsOfUnit(unitId).map(c => ({ key: c.key, title: c.title }));
+  const keys = concepts.map(c => c.key);
+  const students = listStudents(classData);
+  const { bySid, grouped, bad } = groupOpps(classData, students, config);
+  const difficulty = problemDifficulty(bySid, config);
+  const links = mergeLinks(LINKS, index?.cloudMap);
+
+  const cells = {}, all = {}, unitScores = {};
+  const unknown = new Set();
+  for (const st of students) {
+    cells[st.sid] = scoreStudent(grouped[st.sid], keys, difficulty, now, config);
+    all[st.sid] = scoreStudent(grouped[st.sid], Object.keys(grouped[st.sid]), difficulty, now, config);
+    unitScores[st.sid] = unitScoreOf(cells[st.sid], config);
+    for (const k of Object.keys(grouped[st.sid])) if (k.startsWith('unknown/')) unknown.add(k);
+  }
+
+  const selfEval = buildSelfEval(classData, index, unitId, students, unitScores, config);
+  const distribution = {};
+  for (const c of concepts) distribution[c.key] = stageCounts(students.map(s => cells[s.sid][c.key]));
+
+  const unmapped = new Map();
+  for (const l of Object.values(classData.lessons ?? {})) {
+    if (l.unitId != null && !rikaUnitOfLesson(l, index?.units, index?.cloudMap?.unitOf)) {
+      unmapped.set(l.unitId, index?.units?.[l.unitId]?.name ?? String(l.unitId));
+    }
+  }
+
+  return {
+    unitId, unit, concepts, students, cells, all, unitScores,
+    overview: buildOverview(students, grouped, keys, unitScores),
+    distribution,
+    weak: buildWeak(concepts, cells, students),
+    problems: buildProblems(concepts, students, grouped, difficulty),
+    selfEval,
+    ...buildInsights({ students, concepts, cells, unitScores, selfEval, grouped, keys, difficulty, now, config }),
+    trace: buildTrace(students, concepts, cells, all, links, config.trace.maxDepth),
+    links,
+    weeks: buildWeeks({ students, concepts, grouped, keys, difficulty, now, config }),
+    unmappedLessonUnits: [...unmapped].map(([id, name]) => ({ unitId: id, name })),
+    unknownConcepts: [...unknown].sort(),
+    badLogs: students.filter(s => bad[s.sid] > 0).map(s => ({ sid: s.sid, label: s.label, count: bad[s.sid] }))
+  };
+}
+
+// 1 人の解答の一覧（新しい順、最大 300 件）
+export function studentDetail(analysis, classData, sid, keyOf = keyOfConceptId, config = CONFIG) {
+  const { opps } = toOpps(classData.logs?.[sid]?.entries ?? [], keyOf, config);
+  const answers = opps.slice().reverse().slice(0, MAX_ANSWERS).map(o => ({
+    at: o.at,
+    conceptKey: o.conceptKey,
+    conceptTitle: conceptByKey(o.conceptKey)?.title ?? o.conceptKey,
+    problemId: o.problemId,
+    text: PROBLEMS[o.problemId]?.t ?? '',
+    phase: o.phase,
+    correct: o.value > 0
+  }));
+  return { answers };
+}
