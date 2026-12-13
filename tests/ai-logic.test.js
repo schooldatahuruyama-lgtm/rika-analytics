@@ -146,7 +146,7 @@ test('クラスと個人の問題の鍵は送った項目だけ', () => {
 });
 
 test('保存は長い呼び名も根拠も番号に戻し、知らない呼び名を伏せる', () => {
-  const labels = { byLabel: { 生徒A: 's99-003', 生徒AA: 's99-004' } };
+  const labels = { sent: ['生徒A', '生徒AA'], byLabel: { 生徒A: 's99-003', 生徒AA: 's99-004' } };
   const result = { answer: [{ text: '生徒Aと生徒AAと生徒Z', evidence: ['r:生徒A:2'] }] };
   assert.deepEqual(toStored(result, labels, numberOf).answer[0],
     { text: '3番と4番とある生徒', evidence: ['r:3番:2'] });
@@ -186,7 +186,10 @@ test('質問の分を含めて容量を調整しても元の依頼は変わら�
   const { data } = classRequest;
   const size = Buffer.byteLength(JSON.stringify(data));
   data.reflections.at(-1).memo += 'a'.repeat(CONFIG.ai.maxBodyBytes - size);
-  const request = buildAskData({ classRequest, question: 'なぜ', numberOf: () => 1 });
+  const request = buildAskData({ classRequest, question: '1番と2番', numberOf: sid => sid === 'a' ? 1 : 2 });
+  assert.equal(request.data.question, 'ある生徒と生徒B');
+  assert.deepEqual([...request.labels.sent], ['生徒B']);
+  assert.equal(classRequest.labels.sent.size, 2);
   assert.equal(data.reflections.length, 2);
   assert.equal(data.truncated, false);
   assert.equal(request.data.context.truncated, true);
@@ -202,4 +205,146 @@ test('結果の配列の継承した要素や壊れた欄で落ちない', () =>
   assert.deepEqual(cleanResult('ask', { answer }, data).answer[0].evidence, []);
   const raw = { get answer() { throw new Error('読めない'); } };
   assert.equal(cleanResult('ask', raw, data), null);
+});
+
+function roster(n, learned = '光') {
+  const members = {}, later = {};
+  for (let i = 1; i <= n; i++) {
+    members['s99-' + String(i).padStart(3, '0')] = i;
+  }
+  for (const sid of Object.keys(members)) later[sid] = { learned };
+  return input({ members, lessons: { later: { unitId: 'light', date: '2026-01-03' } }, records: { later } });
+}
+
+test('ログの問題 ID と教材にない項目を根拠に使わない', async () => {
+  const d = await demo.loadClass('class1');
+  const sid = 's99-010';
+  d.logs[sid].entries = [{ ...d.logs[sid].entries[0], correct: false, problemId: 'S99-777' }];
+  const args = input(d);
+  const { analysis: a } = args;
+  const key = a.concepts[0].key;
+  a.problems[key].find(p => p.problemId === 'S99-777').rate = -1;
+  for (const data of [buildClassData(args).data, buildStudentData({ ...args, sid }).data]) {
+    assert.doesNotMatch(JSON.stringify(data), /S99-777/);
+  }
+  a.concepts.push({ key: '未知' });
+  a.links.push({ kind: 'prereq', from: '未知', to: key });
+  a.trace[sid][key] = [{ key: '未知' }];
+  for (const data of [buildClassData(args).data, buildStudentData({ ...args, sid }).data]) {
+    assert.doesNotMatch(JSON.stringify(data), /未知/);
+  }
+});
+
+test('区切りの違い、組、番、既知の表示名だけを伏せる', () => {
+  for (const dash of '-‐‑‒–—―−ー－') assert.equal(maskText('Ｓ９９' + dash + '００１'), '（ID）');
+  assert.equal(maskText('𐺭Ｓ９９–００１'), '𐺭（ID）');
+  assert.equal(maskText('Ｓ９９ － ００１、０９０―１２３４―５６７８'), '（ID）、（番号）');
+  assert.equal(maskText('１年２組３番、Ａ 年 b 組、12 組、３　番'), '（組）（番）、（組）、（組）、（番）');
+  assert.equal(maskText('花・星[Ａ]・スーパー', { names: ['花', '星[Ａ]'] }), '花・（組）・スーパー');
+});
+
+test('クラスと個人の題・振り返り、質問・履歴に同じ伏せ方を使う', () => {
+  const text = '１年２組３番、３　番、Ｓ９９–００１、Ｓ９９ － ００１、０９０―１２３４―５６７８、星の班';
+  const args = roster(3, text);
+  args.index = { ...index, classes: { x: { name: '星の班' } } };
+  args.classData.lessons.later.title = text;
+  const classRequest = buildClassData(args);
+  const student = buildStudentData({ ...args, sid: 's99-003' }).data;
+  const masked = '（組）（番）、（番）、（ID）、（ID）、（番号）、（組）';
+  for (const value of [classRequest.data.lessons[0].title, classRequest.data.reflections[0].learned,
+    student.reflections[0].title, student.reflections[0].learned]) assert.equal(value, masked);
+  const history = [{ question: text, answer: { answer: [{ text }] } }];
+  const { data } = buildAskData({ classRequest, question: text, history, numberOf });
+  for (const value of [data.question, data.history[0].question, data.history[0].answer]) {
+    assert.equal(value, masked.replaceAll('（番）', '生徒C'));
+  }
+});
+
+test('27人の依頼から保存まで、切れた呼び名を別の生徒にしない', () => {
+  const classRequest = buildClassData(roster(27));
+  const { data, labels } = classRequest;
+  assert.equal(data.reflections.length, 27);
+  const prefix = 'あ'.repeat(597);
+  const answer = ['生徒AA', '生徒AAA', '生徒A1', '生徒A'].map(name => ({ text: prefix + name }));
+  answer.push({ text: '生徒AA', evidence: ['r:生徒AA:0'] });
+  const saved = toStored(cleanResult('ask', { answer }, data), labels, numberOf);
+  assert.deepEqual(saved.answer.map(r => r.text), [prefix, prefix, prefix, prefix + '1番', '27番']);
+  assert.deepEqual(saved.answer.at(-1).evidence, ['r:27番:0']);
+  const question = 'あ'.repeat(497) + '27番';
+  const history = [{ question, answer: { answer: [{ text: 'あ'.repeat(797) + '27番' }] } }];
+  const ask = buildAskData({ classRequest, question, history, numberOf }).data;
+  assert.equal(ask.question, 'あ'.repeat(497));
+  assert.equal(ask.history[0].question, ask.question);
+  assert.equal(ask.history[0].answer, 'あ'.repeat(797));
+});
+
+test('名簿だけの生徒と不正な呼び名を番号にせず、根拠も捨てる', () => {
+  const args = roster(2);
+  args.analysis.selfEval['s99-002'].lessons = [];
+  const classRequest = buildClassData(args);
+  const names = ['生徒B', '生徒A1', '生徒Ａ', '生徒a', '生徒AAA', '生徒A１', '生徒Z'];
+  const row = { text: names.join('、'), evidence: names.map(n => 'r:' + n + ':0').concat('r:生徒A:x') };
+  const saved = toStored({ answer: [row] }, classRequest.labels, numberOf);
+  assert.equal(saved.answer[0].text, names.map(() => 'ある生徒').join('、'));
+  assert.deepEqual(saved.answer[0].evidence, []);
+  const question = '１ 番と2番';
+  assert.equal(buildAskData({ classRequest, question, numberOf }).data.question, '生徒Aとある生徒');
+});
+
+test('巨大な不正配列・空白と JSON の __proto__ を読み飛ばす', () => {
+  const row = JSON.parse('{"__proto__":{"text":"偽"}}');
+  const evidence = new Array(100000);
+  evidence[30] = 'c:光';
+  const answer = [row, { text: ' '.repeat(2400) + '外' }, { text: '光', evidence }];
+  answer[30] = { text: '外' };
+  answer.length = 100000;
+  assert.deepEqual(cleanResult('ask', { answer }, { concepts: [{ key: 'c:光' }] }).answer,
+    [{ kind: 'guess', text: '光', evidence: [] }]);
+});
+
+test('壊れた履歴回答を空にし、十分な文字数の後は読まない', () => {
+  const classRequest = buildClassData(roster(1));
+  const text = '光'.repeat(CONFIG.ai.historyAnswerMax);
+  const split = { answer: [{ text: '０９０―１２３４' }, { text: '５６７８' }] };
+  const history = [split, '{', '{"answer":{}}', { answer: [{ text }, { get text() { assert.fail(); } }] }]
+    .map((answer, i) => ({ at: -i, answer }));
+  const { data } = buildAskData({ classRequest, question: '光', history, numberOf });
+  assert.deepEqual(data.history.map(t => t.answer), ['（番号）', '', '', text]);
+});
+
+test('60人・24000字の前後で送った人数と文字数だけを数える', () => {
+  for (const n of [59, 60, 61]) {
+    const { info, labels } = buildClassData(roster(n));
+    assert.equal(info.students, Math.min(n, 60));
+    assert.equal(new Set(labels.sent).size, info.students);
+    assert.equal(info.truncated, n > 60);
+  }
+  for (const delta of [-1, 0, 1]) {
+    const args = roster(60, '光'.repeat(400));
+    const last = args.analysis.selfEval['s99-060'].lessons[0];
+    if (delta < 0) last.learned = last.learned.slice(1);
+    if (delta > 0) last.memo = '光';
+    const { info } = buildClassData(args);
+    assert.equal(info.chars, Math.min(24000, 24000 + delta));
+    assert.equal(info.truncated, delta > 0);
+  }
+});
+
+test('全振り返りを除いても容量超過なら送らない', async () => {
+  const args = input(await demo.loadClass('class1'));
+  const config = limits({ maxBodyBytes: 1 });
+  assert.equal(buildClassData({ ...args, config }), null);
+  assert.equal(buildStudentData({ ...args, sid: 's99-010', config }), null);
+});
+
+test('全員未測定の割合・前提の人数・個人の段階と点', () => {
+  const args = roster(2);
+  args.analysis.links.push({ kind: 'prereq', from: 'basics/bas-loupe', to: 'light/straight' });
+  const { data } = buildClassData(args);
+  assert.ok(data.concepts.every(c => c.understoodRate === null));
+  const { counts } = data.prereqs.find(c => c.key === 'c:basics/bas-loupe');
+  assert.equal(counts.unmeasured, 2);
+  assert.equal(counts.none, 0);
+  const student = buildStudentData({ ...args, sid: 's99-001' }).data;
+  assert.ok(student.concepts.every(c => c.stage === 'unmeasured' && c.score === null));
 });

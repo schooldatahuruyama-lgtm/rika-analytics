@@ -8,22 +8,56 @@ import { formatDate, groupTrace } from './view-logic.js';
 import { routeHash } from './router.js';
 
 const own = (obj, key) => obj != null && Object.hasOwn(obj, key) ? obj[key] : undefined;
-const cut = (text, max) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+function cut(text, max) {
+  const part = text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+  // 呼び名や不正な呼び名の先頭だけが、別の生徒を指さないようにする。
+  if (/^[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]$/.test(text.charAt(max))) {
+    return part.replace(/生徒[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]*$/, '');
+  }
+  return part.endsWith('生') && text.startsWith('徒', max) ? part.slice(0, -1) : part;
+}
+
 const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
-export function maskText(text) {
+// 元の文と位置をそろえるため、2コード単位のダッシュは空白で埋める。
+const plainText = text => text.replace(/[！-～]/g, c => c.normalize('NFKC'))
+  .replace(/[\p{Dash}ーｰ]/gu, c => '-'.padEnd(c.length));
+const classNames = index => Object.values(index?.classes ?? {}).map(c => c?.name);
+
+export function maskText(text, { names = [] } = {}) {
+  return hideText(text, names);
+}
+
+function hideText(text, names, labels) {
   if (typeof text !== 'string' || !text) return '';
   // 照合用の文字だけ半角にし、伏せない部分は元の表記を残す。
-  const plain = text.replace(/[！-～]/g, c => c.normalize('NFKC'));
-  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}[-‐‑−ー]\d{3}|\d(?:[\s‐‑−ー-]*\d){9,}/gi;
-  let result = '', start = 0;
+  const plain = plainText(text);
+  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}|(?:(?:\d{1,2}|[a-z])\s*年\s*)?(?:\d{1,2}|[a-z])\s*組|(?<!\d)(\d{1,2})\s*番/gi;
+  const spans = [];
   for (const match of plain.matchAll(pattern)) {
-    const value = match[0];
-    result += text.slice(start, match.index);
-    result += value.includes('@') ? '（メール）' : /^s/i.test(value) ? '（ID）' : '（番号）';
-    start = match.index + value.length;
+    const [value, number] = match;
+    let replacement = '（番号）';
+    if (number) replacement = labels ? labels.get(String(Number(number))) ?? 'ある生徒' : '（番）';
+    else if (value.includes('@')) replacement = '（メール）';
+    else if (value.endsWith('組')) replacement = '（組）';
+    else if (/^s/i.test(value)) replacement = '（ID）';
+    spans.push({ start: match.index, end: match.index + value.length, replacement });
   }
-  return result + text.slice(start);
+  // 表示名が「組」などを含んでも、重なった範囲をまとめて伏せる。
+  for (const name of names) {
+    if (typeof name !== 'string' || !/^../su.test(name)) continue;
+    const key = plainText(name);
+    for (let i = plain.indexOf(key); i !== -1; i = plain.indexOf(key, i + key.length)) {
+      spans.push({ start: i, end: i + key.length, replacement: '（組）' });
+    }
+  }
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  let result = '', offset = 0;
+  for (const { start, end, replacement } of spans) {
+    if (start >= offset) result += text.slice(offset, start) + replacement;
+    offset = Math.max(offset, end);
+  }
+  return result + text.slice(offset);
 }
 
 function labelOf(n) {
@@ -48,8 +82,11 @@ export function studentLabels(sids, random = Math.random) {
 }
 
 const day = date => /^\d{4}-\d\d-\d\d/.exec(date)?.[0] ?? '';
-function material(ai) {
-  const text = value => cut(maskText(value), ai.textMax);
+const knownConcept = c => !!conceptByKey(c.key);
+const knownProblem = (p, key) => typeof p.problemId === 'string' && own(PROBLEMS, p.problemId)?.c === key;
+
+function material(ai, names) {
+  const text = value => cut(maskText(value, { names }), ai.textMax);
   const unit = u => ({ title: text(u.title), grade: u.grade });
   const concept = c => ({ key: 'c:' + c.key, title: text(c.title) });
   const problem = (p, key) => ({ key: 'p:' + p.problemId, concept: 'c:' + key, text: text(p.text) });
@@ -68,7 +105,7 @@ function lessonsOf(analysis, classData, text, index) {
 }
 
 // 新しい授業から詰める。自己評価は分析と同じ範囲の値だけを使う。
-function reflectionsOf(analysis, lessons, labels, ai, sid) {
+function reflectionsOf(analysis, lessons, labels, ai, names, sid) {
   const numbers = new Map(lessons.map((l, i) => [l.id, i]));
   const rows = [];
   const ids = labels ? Object.values(labels.byLabel) : [sid];
@@ -93,7 +130,7 @@ function reflectionsOf(analysis, lessons, labels, ai, sid) {
     if (labels) row.student = student;
     else Object.assign(row, { date, title });
     for (const field of ['learned', 'question', 'memo']) {
-      const text = maskText(item[field]);
+      const text = maskText(item[field], { names });
       row[field] = cut(text, Math.min(ai.textMax, remaining));
       remaining -= row[field].length;
       if (row[field] !== text) truncated = true;
@@ -130,88 +167,116 @@ function finish(data, ai, measured) {
 export function buildClassData({ analysis, classData, index, config = CONFIG, random }) {
   const { ai } = config;
   const a = analysis;
-  const book = material(ai);
+  const names = classNames(index);
+  const book = material(ai, names);
+  const items = a.concepts.filter(knownConcept);
   if (!a.unit || !a.students.length) return null;
   const labels = studentLabels(a.students.map(s => s.sid), random);
   const lessons = lessonsOf(a, classData, book.text, index);
   const rates = new Map(a.weak.map(w => [w.key, w.understoodRate]));
-  const concepts = a.concepts.map(c => ({
+  const concepts = items.map(c => ({
     ...book.concept(c), counts: a.distribution[c.key], understoodRate: rates.get(c.key) ?? null
   }));
-  const problems = a.concepts.flatMap(c => a.problems[c.key].map(p => ({
+  const problems = items.flatMap(c => a.problems[c.key].filter(p => knownProblem(p, c.key)).map(p => ({
     ...book.problem(p, c.key), n: p.n, rate: p.rate
   }))).sort((x, y) => x.rate - y.rate).slice(0, ai.problemsMax);
-  const keys = new Set(a.concepts.flatMap(c => linksOf(a.links, c.key).prereq));
-  const prereqs = [...keys].map(key => {
-    const c = conceptByKey(key);
-    return { ...book.concept(c), unitTitle: book.text(unitById(c.unitId)?.title), counts: conceptSummary(a, key).distribution };
+  const keys = new Set(items.flatMap(c => linksOf(a.links, c.key).prereq));
+  const prereqs = [...keys].map(conceptByKey).filter(Boolean).map(c => {
+    return { ...book.concept(c), unitTitle: book.text(unitById(c.unitId)?.title), counts: conceptSummary(a, c.key).distribution };
   });
   const data = {
     unit: book.unit(a.unit), concepts, problems, prereqs,
     weeks: a.weeks.map((w, i) => ({ ...weekData(w, i), avg: w.avg })),
     lessons: lessons.map(({ date, title }, index) => ({ index, date, title })),
-    ...reflectionsOf(a, lessons, labels, ai)
+    ...reflectionsOf(a, lessons, labels, ai, names)
   };
   const request = finish(data, ai, a.overview.measured);
-  return request && { ...request, labels };
+  if (!request) return null;
+  labels.sent = new Set(data.reflections.map(r => r.student));
+  return { ...request, labels, names };
 }
 
-export function buildStudentData({ analysis, classData, sid, config = CONFIG }) {
+export function buildStudentData({ analysis, classData, sid, index, config = CONFIG }) {
   const { ai } = config;
   const a = analysis;
-  const book = material(ai);
+  const names = classNames(index);
+  const book = material(ai, names);
+  const items = a.concepts.filter(knownConcept);
   if (!a.unit || !own(a.cells, sid)) return null;
-  const concepts = a.concepts.map(c => {
+  const concepts = items.map(c => {
     const { stage, score, evidence } = a.cells[sid][c.key];
     const { count, firstTryCount, firstTryCorrect, retryCount, retryCorrect, retained } = evidence;
     return { ...book.concept(c), stage, score, count, firstTryCount, firstTryCorrect, retryCount, retryCorrect, retained };
   });
   const wrong = new Map();
   for (const p of studentDetail(a, classData, sid, undefined, config).answers) {
-    if (!p.correct && own(a.cells[sid], p.conceptKey)) wrong.set(p.problemId, book.problem(p, p.conceptKey));
+    if (!p.correct && conceptByKey(p.conceptKey) && own(a.cells[sid], p.conceptKey) && knownProblem(p, p.conceptKey)) {
+      wrong.set(p.problemId, book.problem(p, p.conceptKey));
+    }
     if (wrong.size >= ai.wrongProblemsMax) break;
   }
-  const trace = groupTrace(a.trace[sid], a.concepts).map(c => ({
+  const trace = groupTrace(a.trace[sid], items).filter(knownConcept).map(c => ({
     ...book.concept(c), unitTitle: book.text(c.unitTitle), stage: c.stage, targets: c.targets.map(book.text)
   }));
   const { avg, gap } = a.selfEval[sid];
   const data = {
     unit: book.unit(a.unit), concepts, wrongProblems: [...wrong.values()], trace,
     weeks: a.weeks.map((w, i) => ({ ...weekData(w, i), score: w.scores[sid] })),
-    selfEval: { avg, gap }, ...reflectionsOf(a, lessonsOf(a, classData, book.text), null, ai, sid)
+    selfEval: { avg, gap }, ...reflectionsOf(a, lessonsOf(a, classData, book.text), null, ai, names, sid)
   };
   if (!data.truncated) delete data.truncated;
   return finish(data, ai, a.unitScores[sid].score !== null);
 }
 
-function answerText(answer) {
+function answerText(answer, hide, max) {
   if (typeof answer === 'string') {
+    if (answer.length > CONFIG.ai.resultMaxChars) return '';
     try { answer = JSON.parse(answer); } catch { return ''; }
   }
   const rows = own(answer, 'answer');
   if (!Array.isArray(rows)) return '';
-  return rows.map(row => own(row, 'text')).filter(t => typeof t === 'string').join('\n');
+  const { out, scanRowsFactor, resultMaxChars } = CONFIG.ai;
+  let joined = '', result = '';
+  const limit = Math.min(rows.length, out.answer * scanRowsFactor);
+  for (let i = 0; i < limit; i++) {
+    const text = own(own(rows, i), 'text');
+    if (typeof text !== 'string' || !text) continue;
+    if (joined.length + text.length > resultMaxChars) break;
+    joined += (joined ? '\n' : '') + text;
+    // 改行をまたいだ番号もまとめて伏せてから、必要な長さを確かめる。
+    result = hide(joined);
+    if (result.length >= max) break;
+  }
+  return cut(result, max);
 }
 
-export function buildAskData({ classRequest, question, history = [], numberOf }) {
+export function buildAskData({ classRequest, question, history = [], numberOf, index }) {
   if (!classRequest) return null;
   const { ai } = CONFIG;
-  const labels = new Map();
-  for (const [sid, label] of Object.entries(classRequest.labels.bySid)) {
-    const n = numberOf?.(sid);
-    if (n != null) labels.set(String(n), label);
-  }
-  const hide = text => maskText(text).replace(/([0-9０-９]+)番/g,
-    (_, n) => labels.get(n.normalize('NFKC')) ?? 'ある生徒');
-  const prompt = cut(hide(question).trim(), ai.questionMax);
-  if (!prompt) return null;
+  const names = index ? classNames(index) : classRequest.names ?? [];
   const context = { ...classRequest.data, reflections: [...classRequest.data.reflections] };
-  const turns = [...history].sort((a, b) => b.at - a.at).slice(0, ai.historyTurns).map(turn => ({
-    question: cut(hide(turn.question), ai.questionMax),
-    answer: cut(hide(answerText(turn.answer)), ai.textMax * 2)
-  }));
-  const data = { context, question: prompt, history: turns };
-  return fitBody(data, ai) ? { data } : null;
+  const recent = [...history].sort((a, b) => b.at - a.at).slice(0, ai.historyTurns);
+  // 質問の分で振り返りが減ったら、残った生徒だけで呼び名を付け直す。
+  while (true) {
+    const sent = new Set(context.reflections.map(r => r.student));
+    const labels = new Map();
+    for (const [sid, label] of Object.entries(classRequest.labels.bySid)) {
+      if (!sent.has(label)) continue;
+      const n = numberOf?.(sid);
+      if (n != null) labels.set(String(n), label);
+    }
+    const hide = text => hideText(text, names, labels);
+    const prompt = cut(hide(question).trim(), ai.questionMax);
+    if (!prompt) return null;
+    const turns = recent.map(turn => ({
+      question: cut(hide(turn.question), ai.questionMax),
+      answer: answerText(turn.answer, hide, ai.historyAnswerMax)
+    }));
+    const data = { context, question: prompt, history: turns };
+    const count = context.reflections.length;
+    if (!fitBody(data, ai)) return null;
+    if (count === context.reflections.length) return { data, labels: { ...classRequest.labels, sent } };
+  }
 }
 
 export function evidenceKeys(data) {
@@ -242,11 +307,11 @@ export function cleanResult(kind, raw, data, config = CONFIG) {
 
 function readResult(kind, raw, data, config) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof kind !== 'string' || !Object.hasOwn(fields, kind)) return null;
-  const { out } = config.ai;
+  const { out, scanRowsFactor, scanTextFactor } = config.ai;
   const keys = evidenceKeys(data);
   const textOf = (row, field) => {
     const value = own(row, field);
-    return typeof value === 'string' ? cut(value.trim(), out.textMax) : '';
+    return typeof value === 'string' ? cut(cut(value, out.textMax * scanTextFactor).trim(), out.textMax) : '';
   };
   function cleanRow(field, row) {
     if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
@@ -262,7 +327,8 @@ function readResult(kind, raw, data, config) {
     const refs = own(row, 'evidence');
     const evidence = [];
     if (Array.isArray(refs)) {
-      for (let i = 0; i < refs.length && evidence.length < out.evidenceMax; i++) {
+      const limit = Math.min(refs.length, out.evidenceMax * scanRowsFactor);
+      for (let i = 0; i < limit && evidence.length < out.evidenceMax; i++) {
         const key = own(refs, i);
         if (keys.has(key)) evidence.push(key);
       }
@@ -279,7 +345,8 @@ function readResult(kind, raw, data, config) {
     const rows = own(raw, field);
     if (!Array.isArray(rows)) return null;
     result[field] = [];
-    for (let i = 0; i < rows.length && result[field].length < out[field]; i++) {
+    const limit = Math.min(rows.length, out[field] * scanRowsFactor);
+    for (let i = 0; i < limit && result[field].length < out[field]; i++) {
       const item = cleanRow(field, own(rows, i));
       if (item) result[field].push(item);
     }
@@ -294,17 +361,29 @@ function readResult(kind, raw, data, config) {
 
 export function toStored(result, labels, numberOf) {
   if (!labels) return result;
-  function replace(value) {
+  const sent = new Set(labels.sent);
+  function numberLabel(label) {
+    if (!/^生徒[A-Z]{1,2}$/.test(label) || !sent.has(label)) return null;
+    const sid = own(labels.byLabel, label);
+    const n = sid == null ? null : numberOf?.(sid);
+    return n == null ? null : n + '番';
+  }
+  function storedKey(key) {
+    if (!key.startsWith('r:')) return key;
+    const match = /^r:(生徒[A-Z]{1,2}):(\d+)$/.exec(key);
+    const label = match && numberLabel(match[1]);
+    return label ? 'r:' + label + ':' + match[2] : null;
+  }
+  function replace(value, field) {
     if (typeof value === 'string') {
-      return value.replace(/生徒[A-Z]+/g, label => {
-        const sid = own(labels.byLabel, label);
-        const n = sid == null ? null : numberOf(sid);
-        return n == null ? 'ある生徒' : n + '番';
-      });
+      return value.replace(/生徒[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]+/g, label => numberLabel(label) ?? 'ある生徒');
     }
-    if (Array.isArray(value)) return value.map(replace);
+    if (field === 'evidence') return value.map(storedKey).filter(Boolean);
+    if (Array.isArray(value)) return value.map(item => replace(item));
     if (value && typeof value === 'object') {
-      return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, replace(v)]));
+      const row = Object.fromEntries(Object.entries(value).map(([key, v]) => [key, replace(v, key)]));
+      if (row.kind === 'fact' && !row.evidence?.length) row.kind = 'guess';
+      return row;
     }
     return value;
   }
