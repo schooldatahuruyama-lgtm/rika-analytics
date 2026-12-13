@@ -37,6 +37,18 @@ test('problemDifficulty: 5 人中 2 人で hard、3 人で hard ではない', (
   assert.equal(mk(3).hard, false);
 });
 
+test('problemDifficulty: 6 人中 3 人正解なら hard ではない', () => {
+  const by = {};
+  for (let i = 0; i < 6; i++) by['s' + i] = [opp(0, i < 3, { problemId: 'q' })];
+  assert.deepEqual(problemDifficulty(by, CONFIG).q, { n: 6, rate: 0.5, hard: false });
+});
+
+test('problemDifficulty: now までを数え、省略時はすべて数える', () => {
+  const by = { a: [opp(0, true, { problemId: 'q' })], b: [opp(-1, false, { problemId: 'q' })] };
+  assert.deepEqual(problemDifficulty(by, CONFIG, NOW).q, { n: 1, rate: 1, hard: false });
+  assert.deepEqual(problemDifficulty(by, CONFIG).q, { n: 2, rate: 0.5, hard: false });
+});
+
 test('problemDifficulty: retry は数えず、同じ生徒は最初の解答で 1 人', () => {
   const by = {};
   for (let i = 0; i < 5; i++) by['s' + i] = [opp(0, false, { problemId: 'q' })];
@@ -97,6 +109,23 @@ test('scoreConcept: 境目 40 は部分理解、39 は未理解', () => {
   assert.equal(scoreConcept([at(0.4)], {}, NOW, cfg).stage, 'partial');
   assert.equal(scoreConcept([at(0.39)], {}, NOW, cfg).stage, 'none');
   assert.equal(scoreConcept([at(0.7)], {}, NOW, cfg).stage, 'understood');
+});
+
+test('scoreConcept: 重みを付けて 69 点は部分理解、70 点は理解', () => {
+  // 今日の正解 2 問と過去の不正解 1 問。不正解の重みは 4 日前で約 0.912、7 日前で約 0.851
+  const result = days => scoreConcept([opp(days, false), opp(0, true), opp(0, true)], {}, NOW, CONFIG);
+  const a = result(4), b = result(7);
+  assert.equal(a.score, 69);
+  assert.equal(a.stage, 'partial');
+  assert.equal(b.score, 70);
+  assert.equal(b.stage, 'understood');
+});
+
+test('scoreConcept: ちょうど 7 日後なら定着、1 ミリ秒足りないと未定着', () => {
+  const first = opp(CONFIG.score.retainAfterDays, true);
+  const retained = at => scoreConcept([first, opp(1, false), { ...opp(0, true), at }], {}, NOW, CONFIG).evidence.retained;
+  assert.equal(retained(NOW), true);
+  assert.equal(retained(NOW - 1), false);
 });
 
 test('scoreConcept: 8 日前の正解のあと今日も正解で定着', () => {

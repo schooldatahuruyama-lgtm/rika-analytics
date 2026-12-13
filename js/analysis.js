@@ -13,24 +13,28 @@ const isUnmeasured = r => r.stage === 'unmeasured';
 const isUnderstood = r => ['understood', 'retained', 'applied'].includes(r.stage);
 const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
 
+const own = (obj, key) => obj != null && Object.hasOwn(obj, key) ? obj[key] : undefined;
+// __proto__ も生徒の ID として扱えるよう、先に名簿の鍵を作る
+const studentTable = students => Object.fromEntries(students.map(s => [s.sid, undefined]));
+
 // 出席番号の順の生徒
 function listStudents(classData) {
   return Object.entries(classData.members ?? {})
-    .map(([sid, number]) => ({ sid, number, label: label(number), usesRika: classData.uids?.[sid] != null }))
+    .map(([sid, number]) => ({ sid, number, label: label(number), usesRika: own(classData.uids, sid) != null }))
     .sort((a, b) => a.number - b.number);
 }
 
 // 生徒ごとに、出題を項目の鍵でまとめる（1 回だけ）。bad は読めなかった記録の数
 function groupOpps(classData, students, config) {
-  const bySid = {};
-  const grouped = {};
-  const bad = {};
+  const bySid = Object.create(null);
+  const grouped = Object.create(null);
+  const bad = Object.create(null);
   for (const st of students) {
-    const g = (grouped[st.sid] = {});
+    const g = (grouped[st.sid] = Object.create(null));
     bySid[st.sid] = [];
     bad[st.sid] = 0;
     if (!st.usesRika) continue; // 理科クエストを使っていない生徒は、記録があっても使わない
-    const log = classData.logs?.[st.sid];
+    const log = own(classData.logs, st.sid);
     const r = toOpps(log?.entries ?? [], keyOfConceptId, config);
     bySid[st.sid] = r.opps;
     bad[st.sid] = (log?.bad ?? 0) + r.bad;
@@ -82,8 +86,8 @@ function buildProblems(concepts, students, grouped, difficulty) {
   for (const c of concepts) {
     const ids = new Set();
     for (const st of students) for (const o of grouped[st.sid][c.key] ?? []) ids.add(o.problemId);
-    out[c.key] = [...ids].filter(id => difficulty[id])
-      .map(id => ({ problemId: id, text: PROBLEMS[id]?.t ?? '', n: difficulty[id].n, rate: Math.round(difficulty[id].rate * 100), hard: difficulty[id].hard }))
+    out[c.key] = [...ids].filter(id => Object.hasOwn(difficulty, id))
+      .map(id => ({ problemId: id, text: own(PROBLEMS, id)?.t ?? '', n: difficulty[id].n, rate: Math.round(difficulty[id].rate * 100), hard: difficulty[id].hard }))
       .sort((a, b) => a.rate - b.rate);
   }
   return out;
@@ -99,11 +103,11 @@ function buildSelfEval(classData, index, unit, students, unitScores, config) {
     .filter(([, l]) => rikaUnitOfLesson(l, index.units, index.cloudMap?.unitOf) === unitId)
     .sort((a, b) => (a[1].date < b[1].date ? -1 : a[1].date > b[1].date ? 1 : 0));
   const gapPoints = config.insight.gapPoints;
-  const out = {};
+  const out = studentTable(students);
   for (const st of students) {
     const items = [];
     for (const [lessonId, l] of lessons) {
-      const r = classData.records?.[lessonId]?.[st.sid];
+      const r = own(own(classData.records, lessonId), st.sid);
       if (!r) continue;
       items.push({ lessonId, date: l.date, title: l.title, level: validLevel(r.level) ? r.level : undefined, learned: r.learned, question: r.question, memo: r.memo });
     }
@@ -158,13 +162,13 @@ function buildInsights({ students, concepts, cells, unitScores, selfEval, groupe
 
 // 未理解・部分理解の項目の前提をさかのぼる
 function buildTrace(students, concepts, cells, all, links, maxDepth) {
-  const out = {};
+  const out = studentTable(students);
   for (const st of students) {
     const t = (out[st.sid] = {});
     for (const c of concepts) {
       if (!['none', 'partial'].includes(cells[st.sid][c.key].stage)) continue;
       t[c.key] = traceBack(links, c.key, maxDepth)
-        .map(x => ({ key: x.key, depth: x.depth, stage: all[st.sid][x.key]?.stage ?? 'unmeasured' }))
+        .map(x => ({ key: x.key, depth: x.depth, stage: own(all[st.sid], x.key)?.stage ?? 'unmeasured' }))
         .filter(x => ['none', 'partial', 'unmeasured'].includes(x.stage))
         .map(x => {
           const c2 = conceptByKey(x.key);
@@ -218,10 +222,10 @@ export function analyze({ classData, index: indexIn, unitId, now, config = CONFI
   const keys = concepts.map(c => c.key);
   const students = listStudents(classData);
   const { bySid, grouped, bad } = groupOpps(classData, students, config);
-  const difficulty = problemDifficulty(bySid, config);
+  const difficulty = problemDifficulty(bySid, config, now);
   const links = mergeLinks(LINKS, index.cloudMap);
 
-  const cells = {}, all = {}, unitScores = {};
+  const cells = studentTable(students), all = studentTable(students), unitScores = studentTable(students);
   const unknown = new Set();
   for (const st of students) {
     cells[st.sid] = scoreStudent(grouped[st.sid], keys, difficulty, now, config);
@@ -237,7 +241,7 @@ export function analyze({ classData, index: indexIn, unitId, now, config = CONFI
   const unmapped = new Map();
   for (const l of Object.values(classData.lessons ?? {})) {
     if (l.unitId != null && !rikaUnitOfLesson(l, index.units, index.cloudMap?.unitOf)) {
-      unmapped.set(l.unitId, index.units?.[l.unitId]?.name ?? String(l.unitId));
+      unmapped.set(l.unitId, own(index.units, l.unitId)?.name ?? String(l.unitId));
     }
   }
 
@@ -260,14 +264,14 @@ export function analyze({ classData, index: indexIn, unitId, now, config = CONFI
 
 // 1 人の解答の一覧（新しい順、最大 300 件）
 export function studentDetail(analysis, classData, sid, keyOf = keyOfConceptId, config = CONFIG) {
-  if (!(sid in (classData.members ?? {})) || classData.uids?.[sid] == null) return { answers: [] };
-  const { opps } = toOpps(classData.logs?.[sid]?.entries ?? [], keyOf, config);
+  if (!Object.hasOwn(classData.members ?? {}, sid) || own(classData.uids, sid) == null) return { answers: [] };
+  const { opps } = toOpps(own(classData.logs, sid)?.entries ?? [], keyOf, config);
   const answers = opps.slice().reverse().slice(0, config.detail.maxAnswers).map(o => ({
     at: o.at,
     conceptKey: o.conceptKey,
     conceptTitle: conceptByKey(o.conceptKey)?.title ?? o.conceptKey,
     problemId: o.problemId,
-    text: PROBLEMS[o.problemId]?.t ?? '',
+    text: own(PROBLEMS, o.problemId)?.t ?? '',
     phase: o.phase,
     correct: o.value > 0
   }));

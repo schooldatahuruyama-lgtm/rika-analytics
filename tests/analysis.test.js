@@ -69,6 +69,12 @@ test('教材の無い単元・知らない単元', () => {
   assert.deepEqual(a.weak, []);
   assert.deepEqual(a.distribution, {});
   assert.deepEqual(a.selfEval, {});
+  assert.deepEqual(a.problems, {});
+  for (const { sid } of a.students) {
+    assert.deepEqual(a.cells[sid], {});
+    assert.deepEqual(a.trace[sid], {});
+    assert.deepEqual(a.unitScores[sid], { score: null, measured: 0, total: 0 });
+  }
   assert.deepEqual(a.overview, { rate: null, firstTryRate: null, measured: 0, total: 6 });
   const b = run1(base(), 'light');
   assert.equal(b.unit.hasContent, true);
@@ -235,6 +241,24 @@ test('overview・distribution・weak・problems', () => {
   for (let i = 1; i < ps.length; i++) assert.ok(ps[i].rate >= ps[i - 1].rate);
 });
 
+test('problems: 3 人中 2 人が 1 回目で正解すると 67%', () => {
+  const cd = base();
+  cd.logs.s1 = logs(ent('straight', true));
+  cd.logs.s2 = logs(ent('straight', true));
+  cd.logs.s4 = logs(ent('straight', false));
+  const p = run1(cd).problems['light/straight'].find(p => p.problemId === 'straight-1-p1');
+  assert.equal(p.n, 3);
+  assert.equal(p.rate, 67);
+});
+
+test('problems: now より後の解答は人数にも正答率にも入らない', () => {
+  const cd = base();
+  cd.logs.s1 = logs(ent('straight', true, 0));
+  cd.logs.s2 = logs(ent('straight', false, -1), ent('straight', true, -1, { problemId: 'future' }));
+  const ps = run1(cd).problems['light/straight'];
+  assert.deepEqual(ps.map(p => [p.problemId, p.n, p.rate]), [['straight-1-p1', 1, 100]]);
+});
+
 test('授業ログの単元が結べないとき unmappedLessonUnits', () => {
   const a = run1(sample());
   assert.deepEqual(a.unmappedLessonUnits, [{ unitId: 'lu9', name: '電気のひみつ' }]);
@@ -262,8 +286,43 @@ test('index が無くても動く', () => {
 
 test('studentDetail: 名簿外の sid は空', () => {
   const cd = sample();
+  cd.uids.zz = 'uz';
   cd.logs.zz = logs(run('straight', [true]));
   assert.deepEqual(studentDetail(run1(cd), cd, 'zz'), { answers: [] });
+});
+
+test('studentDetail: 名簿にない constructor は uid と履歴があっても空', () => {
+  const cd = base();
+  cd.uids.constructor = 'u';
+  cd.logs.constructor = logs(ent('straight', true));
+  assert.deepEqual(studentDetail(run1(cd), cd, 'constructor'), { answers: [] });
+});
+
+test('名簿にある __proto__ も生徒ごとの結果に含める', () => {
+  const cd = base();
+  cd.members = { ['__proto__']: 1 };
+  cd.uids = { ['__proto__']: 'u' };
+  cd.logs = { ['__proto__']: logs(ent('straight', true)) };
+  const a = run1(cd);
+  assert.equal(a.problems['light/straight'][0].n, 1);
+  for (const table of [a.cells, a.all, a.unitScores, a.trace, a.selfEval]) {
+    assert.ok(Object.hasOwn(table, '__proto__'));
+  }
+});
+
+test('継承した uid・履歴・授業ごとの記録は使わない', () => {
+  const cd = base();
+  cd.members.constructor = 7;
+  cd.logs = Object.create({ s1: logs(ent('straight', true)) });
+  cd.logs.constructor = logs(ent('straight', true));
+  cd.records = Object.create({ L1: { s1: { level: 4 } } });
+  cd.records.L2 = Object.create({ s1: { level: 4 } });
+  const a = run1(cd);
+  assert.equal(a.students.find(s => s.sid === 'constructor').usesRika, false);
+  assert.deepEqual(studentDetail(a, cd, 'constructor'), { answers: [] });
+  assert.deepEqual(studentDetail(a, cd, 's1'), { answers: [] });
+  assert.deepEqual(a.all.s1, {});
+  assert.deepEqual(a.selfEval.s1.lessons, []);
 });
 
 test('studentDetail: 新しい順・最大 300 件', () => {

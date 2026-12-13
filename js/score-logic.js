@@ -4,13 +4,13 @@ const DAY = 86400000;
 const STAGE_IDS = ['applied', 'retained', 'understood', 'partial', 'none', 'unmeasured'];
 
 // 問題ごとの難しさ。retry でない出題だけを、生徒の最初の解答で数える
-export function problemDifficulty(oppsBySid, config) {
+export function problemDifficulty(oppsBySid, config, now = Infinity) {
   const s = config.score;
   const tally = {};
   for (const opps of Object.values(oppsBySid)) {
     const first = {};
     for (const o of opps) {
-      if (o.retry) continue;
+      if (o.retry || o.at > now) continue;
       if (!first[o.problemId] || o.at < first[o.problemId].at) first[o.problemId] = o;
     }
     for (const [pid, o] of Object.entries(first)) {
