@@ -1,3 +1,5 @@
+import { validKey } from './map-edit-logic.js';
+import { unitById } from './map-data.js';
 import { CONFIG } from './config.js';
 import { parseChunk, mergeEntries, toOpps } from './log-logic.js';
 
@@ -50,14 +52,23 @@ async function required(requests) {
 
 // 練習モードでは write の行き先だけを変える
 export function mapActions(write, now) {
+  function put(group, id, value) {
+    if (!validKey(id)) throw new SourceError('server');
+    return write(group, id, value);
+  }
+
   return {
     saveLink: asSource(async ({ id, from, to, kind }) => {
       if (typeof id !== 'string' || !/^c-[a-z0-9]{1,60}$/.test(id)) throw new SourceError('server');
-      await write('links', id, { from, to, kind, by: 'teacher', updatedAt: now() });
+      await put('links', id, { from, to, kind, by: 'teacher', updatedAt: now() });
       return id;
     }),
-    removeLink: asSource((id, isBuiltin) => isBuiltin ? write('removed', id, true) : write('links', id, null)),
-    setUnitOf: asSource((unitId, rikaUnitId) => write('unitOf', unitId, rikaUnitId))
+    removeLink: asSource((id, isBuiltin) => isBuiltin ? put('removed', id, true) : put('links', id, null)),
+    restoreLink: asSource(id => put('removed', id, null)),
+    setUnitOf: asSource((unitId, rikaUnitId) => {
+      if (rikaUnitId !== null && rikaUnitId !== '' && !unitById(rikaUnitId)) throw new SourceError('server');
+      return put('unitOf', unitId, rikaUnitId || null);
+    })
   };
 }
 

@@ -6,9 +6,9 @@ const STAGE_IDS = ['applied', 'retained', 'understood', 'partial', 'none', 'unme
 // 問題ごとの難しさ。retry でない出題だけを、生徒の最初の解答で数える
 export function problemDifficulty(oppsBySid, config, now = Infinity) {
   const s = config.score;
-  const tally = {};
+  const tally = Object.create(null);
   for (const opps of Object.values(oppsBySid)) {
-    const first = {};
+    const first = Object.create(null);
     for (const o of opps) {
       if (o.retry || o.at > now) continue;
       if (!first[o.problemId] || o.at < first[o.problemId].at) first[o.problemId] = o;
@@ -19,7 +19,7 @@ export function problemDifficulty(oppsBySid, config, now = Infinity) {
       if (o.value > 0) t.ok++;
     }
   }
-  const out = {};
+  const out = Object.create(null);
   for (const [pid, t] of Object.entries(tally)) {
     const rate = t.ok / t.n;
     out[pid] = { n: t.n, rate, hard: t.n >= s.hardMinStudents && rate < s.hardRateBelow };

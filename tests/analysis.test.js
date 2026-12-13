@@ -82,6 +82,19 @@ test('教材の無い単元・知らない単元', () => {
   assert.equal(b.students.map(s => s.label).join(), '1番,2番,3番,4番,5番,6番');
 });
 
+test('あとから難しい問題になっても、要支援の理由は週ごとの点と同じ 18 点の低下', () => {
+  const cd = base();
+  delete cd.members.s3;
+  const cs = ['straight', 'reflect-law', 'mirror-image', 'refract-dir', 'refract-view', 'focus', 'lens-image', 'total-reflect'];
+  cd.logs.s1 = logs(cs.map(c => run(c, [false, false, true, true, true, true, true], 15)),
+    cs.map(c => ent(c, false, 1, { problemId: c + '-new' })));
+  for (const sid of ['s2', 's4', 's5', 's6']) cd.logs[sid] = logs(cs.map(c => run(c, [false, false])));
+  const a = run1(cd);
+  assert.equal(a.weeks.at(-3).scores.s1, 71);
+  assert.equal(a.weeks.at(-1).scores.s1, 53);
+  assert.deepEqual(a.support.find(s => s.sid === 's1')?.reasons, ['この 2 週間で点が 18 下がりました']);
+});
+
 test('未理解 2 項目の生徒は support に入り、理由の文が合う', () => {
   const a = run1(sample());
   const s1 = a.support.find(s => s.sid === 's1');

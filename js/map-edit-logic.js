@@ -1,11 +1,17 @@
 import { conceptByKey } from './map-data.js';
 import { linksOf, traceBack } from './map-logic.js';
 
+export function validKey(text) {
+  return typeof text === 'string' && /^[^.$#\[\]\/\p{Cc}]{1,100}$/u.test(text);
+}
+
 export function validateNewLink(links, { from, to, kind }) {
   if (!conceptByKey(from) || !conceptByKey(to)) return { ok: false, message: '項目を選んでください' };
   if (from === to) return { ok: false, message: '同じ項目どうしは結べません' };
   const prereq = kind === 'prereq';
-  if (linksOf(links, prereq ? to : from)[kind].includes(prereq ? from : to)) {
+  const groups = linksOf(links, prereq ? to : from);
+  if (!Object.hasOwn(groups, kind)) return { ok: false, message: '種類を選んでください' };
+  if (groups[kind].includes(prereq ? from : to)) {
     return { ok: false, message: 'このつながりは、もうあります' };
   }
   // 候補を出すときの段数に限らず、前提を最後までたどる

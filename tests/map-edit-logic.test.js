@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONCEPTS } from '../js/map-data.js';
-import { validateNewLink, treeOf, newLinkId } from '../js/map-edit-logic.js';
+import { validateNewLink, treeOf, newLinkId, validKey } from '../js/map-edit-logic.js';
 
 const [a, b, c, d, e] = CONCEPTS.map(x => x.key);
 const link = (from, to, kind = 'prereq') => ({ from, to, kind });
@@ -47,4 +47,17 @@ test('先生が足すつながりの鍵は時刻と乱数から作る', () => {
     assert.match(newLinkId(Date.now(), value), /^c-[a-z0-9]{1,60}$/);
   }
   assert.notEqual(newLinkId(123, 0.1), newLinkId(123, 0.2));
+});
+
+test('保存先の鍵は文字列で、禁止文字を含まず 1〜100 文字', () => {
+  for (const id of ['あ', 'x'.repeat(100), 'constructor', '__proto__']) assert.equal(validKey(id), true);
+  for (const id of [null, 1, [], '', 'x'.repeat(101), ...[...'.$#[]/\x00\n\x1f\x7f'].map(c => 'a' + c)]) {
+    assert.equal(validKey(id), false);
+  }
+});
+
+test('継承した名前をつながりの種類として使わない', () => {
+  for (const kind of ['constructor', '__proto__']) {
+    assert.equal(validateNewLink([], link(a, b, kind)).ok, false);
+  }
 });

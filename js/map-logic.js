@@ -1,5 +1,5 @@
 // 学習内容マップの計算（DOM・通信なし）
-import { UNITS, conceptByKey } from './map-data.js';
+import { UNITS, conceptByKey, unitById } from './map-data.js';
 
 const KINDS = ['prereq', 'related', 'advanced'];
 
@@ -11,7 +11,7 @@ export function mergeLinks(builtin, cloud) {
   const added = Object.entries(cloud?.links ?? {}).map(([id, l]) => ({ id, from: l?.from, to: l?.to, kind: l?.kind }));
   const out = [];
   const seen = new Set();
-  const candidates = [...builtin.filter(l => !removed[l.id]), ...added];
+  const candidates = [...builtin.filter(l => !Object.hasOwn(removed, l.id) || removed[l.id] !== true), ...added];
   for (const l of candidates) {
     if (!KINDS.includes(l.kind) || !conceptByKey(l.from) || !conceptByKey(l.to) || l.from === l.to) continue;
     const ends = l.kind === 'related' ? [l.from, l.to].sort() : [l.from, l.to];
@@ -59,9 +59,10 @@ export function traceBack(links, key, maxDepth) {
 // 授業ログの単元 → 理科クエストの単元 id。先生の対応（unitOf）が先、無ければ名前が同じもの
 export function rikaUnitOfLesson(lesson, units, unitOf) {
   const id = lesson?.unitId;
-  if (id == null) return null;
-  if (unitOf?.[id]) return unitOf[id];
-  const name = units?.[id]?.name?.trim();
+  if (typeof id !== 'string') return null;
+  if (unitOf && Object.hasOwn(unitOf, id) && unitById(unitOf[id])) return unitOf[id];
+  if (!units || !Object.hasOwn(units, id)) return null;
+  const name = units[id]?.name?.trim();
   if (!name) return null;
   return UNITS.find(u => u.title.trim() === name)?.id ?? null;
 }

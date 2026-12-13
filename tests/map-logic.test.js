@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeLinks, linksOf, traceBack, rikaUnitOfLesson } from '../js/map-logic.js';
@@ -194,4 +195,35 @@ test('LINKS: 単元をまたぐ前提がある（本当に前提が無い単元�
     const cross = LINKS.some(l => l.kind === 'prereq' && l.to.startsWith(u.id + '/') && !l.from.startsWith(u.id + '/'));
     assert.ok(cross, u.id);
   }
+});
+
+test('継承した鍵や存在しない対応先を使わない', () => {
+  for (const id of ['constructor', '__proto__']) {
+    assert.equal(rikaUnitOfLesson({ unitId: id }, {}, {}), null);
+    assert.equal(rikaUnitOfLesson({ unitId: id }, {}, { [id]: 'missing' }), null);
+    assert.equal(rikaUnitOfLesson({ unitId: id }, {}, { [id]: 'light' }), 'light');
+    const link = { id, from: A, to: B, kind: 'prereq' };
+    assert.deepEqual(mergeLinks([link], {}), [link]);
+  }
+});
+
+test('手順書の規則が組みこみの鍵をすべて受け付け、先生の鍵と区別する', () => {
+  const doc = readFileSync(new URL('../docs/setup/rules.md', import.meta.url), 'utf8');
+  const { links, removed } = JSON.parse(doc.split('```json')[1].split('```')[0]).analytics.map;
+  const pattern = group => new RegExp(group.$id['.validate'].match(/\$id\.matches\(\/(.*?)\/\)/)[1]);
+  const builtin = pattern(removed);
+  const custom = pattern(links);
+  for (const { id } of LINKS) {
+    assert.match(id, builtin);
+    assert.doesNotMatch(id, custom);
+  }
+  assert.doesNotMatch('c-test', builtin);
+  assert.match('c-test', custom);
+  assert.doesNotMatch('c-X', custom);
+});
+
+test('linksOf と traceBack は継承した名前も項目の鍵として比較する', () => {
+  const links = [{ from: '__proto__', to: 'constructor', kind: 'prereq' }];
+  assert.deepEqual(linksOf(links, 'constructor').prereq, ['__proto__']);
+  assert.deepEqual(traceBack(links, 'constructor', 3), [{ key: '__proto__', depth: 1 }]);
 });

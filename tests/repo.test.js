@@ -271,3 +271,15 @@ test('形式が違うつながりの鍵は保存しない', async () => {
   }
   assert.deepEqual(writes, []);
 });
+
+test('保存先に使えない鍵・対応先には書かない', async () => {
+  const { repo, writes } = setup();
+  for (const id of ['', 'a/b', 'a.', 42, 'a'.repeat(101)]) {
+    await assert.rejects(repo.setUnitOf(id, null), { kind: 'server' });
+    await assert.rejects(repo.removeLink(id, true), { kind: 'server' });
+    await assert.rejects(repo.removeLink(id, false), { kind: 'server' });
+    await assert.rejects(repo.restoreLink(id), { kind: 'server' });
+  }
+  await assert.rejects(repo.setUnitOf('u', 'unknown'), { kind: 'server' });
+  assert.deepEqual(writes, []);
+});

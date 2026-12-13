@@ -76,7 +76,7 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
     }
     busy = true;
     const ready = state.status === 'ready';
-    let changes, readingIndex = refreshIndex;
+    let changes, next, readingIndex = refreshIndex;
     try {
       update(ready ? { refreshing: true } : { status: 'loading', error: null });
       if (refreshIndex) index = await source.loadIndex();
@@ -115,22 +115,27 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
       } else if (ready) {
         changes = { notices: ['読みこめなかったため、前の結果を出しています。'] };
         if (!pending && pendingUnit && ['offline', 'server'].includes(kind)) {
-          changes.unitId = pendingUnit;
-          changes.analysis = analyze({ index: state.index, classData: state.classData, unitId: pendingUnit, now: now(), config });
+          try {
+            changes.analysis = analyze({ index: state.index, classData: state.classData, unitId: pendingUnit, now: now(), config });
+            changes.unitId = pendingUnit;
+          } catch {
+            // 再分析もできなければ、前の単元と分析をそのまま出す
+          }
         }
       } else {
         changes = { status: 'error', error: 'データを読みこめませんでした。通信や授業ログのログインを確かめてください。' };
       }
     } finally {
       busy = false;
+      if (pending && index) {
+        next = pending;
+        pending = null;
+      } else {
+        pending = pendingUnit = null;
+        if (changes || state.refreshing) update({ ...changes, refreshing: false });
+      }
     }
-    if (pending && index) {
-      const next = pending;
-      pending = null;
-      return load(next.yearWanted, next.classWanted, false, index);
-    }
-    pending = pendingUnit = null;
-    if (changes) update({ ...changes, refreshing: false });
+    if (next) return load(next.yearWanted, next.classWanted, false, index);
   }
 
   const refresh = () => load(state.year, state.classId, true);

@@ -5,7 +5,7 @@ import { UNITS } from '../js/map-data.js';
 import { SourceError } from '../js/repo.js';
 import { createStore, gradeOfClassName } from '../js/store.js';
 
-function setup() {
+function setup(analyze = ({ unitId, classData }) => ({ unitId, classData })) {
   const index = {
     classes: {
       old: { year: 2025, name: '３年1組' },
@@ -26,7 +26,7 @@ function setup() {
     }
   };
   const store = createStore({
-    source, analyze: ({ unitId, classData }) => ({ unitId, classData }),
+    source, analyze,
     now: () => clock.time, config: CONFIG,
     setInterval(fn, ms) { clock.tick = fn; clock.ms = ms; return fn; },
     clearInterval(id) { if (id === clock.tick) clock.tick = null; }
@@ -198,6 +198,32 @@ test('更新や組の変更の通信失敗では前の組で最後に選んだ�
     assert.deepEqual(state.notices, ['読みこめなかったため、前の結果を出しています。']);
     assert.equal(state.refreshing, false);
   }
+});
+
+test('通信失敗後の再分析に失敗したら前の結果を保ち、次の更新に単元の選択を持ち越さない', async () => {
+  let fail = false;
+  const { store, state, source, reads } = setup(({ unitId }) => {
+    if (fail) throw new Error('分析失敗');
+    return { unitId };
+  });
+  await store.start();
+  const { analysis } = state;
+  const loadClass = source.loadClass;
+  source.loadClass = async () => { throw new SourceError('offline'); };
+  fail = true;
+  const loading = store.refresh();
+  store.selectUnit('force');
+  await loading;
+  assert.equal(state.refreshing, false);
+  assert.equal(state.unitId, 'sound');
+  assert.equal(state.analysis, analysis);
+  fail = false;
+  source.loadClass = loadClass;
+  store.selectUnit('sound');
+  assert.notEqual(state.analysis, analysis);
+  await store.refresh();
+  assert.deepEqual(reads, ['a', 'a']);
+  assert.deepEqual([state.unitId, state.analysis.unitId], ['sound', 'sound']);
 });
 
 test('最初の描画に失敗しても他の購読先と次の更新が動く', async t => {

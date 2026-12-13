@@ -17,6 +17,17 @@ const opp = (daysAgo, correct, o = {}) => {
 };
 const hardDiff = (...ids) => Object.fromEntries(ids.map(id => [id, { n: 5, rate: 0.2, hard: true }]));
 
+test('problemDifficulty: 継承プロパティと同じ問題 ID も数える', () => {
+  const ids = ['constructor', '__proto__', 'toString'];
+  const by = {};
+  for (let i = 0; i < 5; i++) by['s' + i] = ids.map(problemId => opp(0, i === 0, { problemId }));
+  const d = problemDifficulty(by, CONFIG);
+  for (const id of ids) {
+    assert.ok(Object.hasOwn(d, id));
+    assert.deepEqual(d[id], { n: 5, rate: 0.2, hard: true });
+  }
+});
+
 test('problemDifficulty: 4 人では hard にならない', () => {
   const by = {};
   for (let i = 0; i < 4; i++) by['s' + i] = [opp(0, i === 0, { problemId: 'q' })];

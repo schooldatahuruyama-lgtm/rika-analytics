@@ -19,7 +19,7 @@
       "links": {
         ".validate": "newData.hasChildren()",
         "$id": {
-          ".validate": "newData.hasChildren(['from','to','kind'])",
+          ".validate": "$id.matches(/^c-[a-z0-9]{1,60}$/) && newData.hasChildren(['from','to','kind'])",
           "from": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
           "to": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
           "kind": { ".validate": "newData.val() === 'prereq' || newData.val() === 'related' || newData.val() === 'advanced'" },
@@ -30,7 +30,7 @@
       },
       "removed": {
         ".validate": "newData.hasChildren()",
-        "$id": { ".validate": "newData.val() === true" }
+        "$id": { ".validate": "$id.matches(/^b-[a-z0-9~-]+$/) && newData.val() === true" }
       },
       "unitOf": {
         ".validate": "newData.hasChildren()",
@@ -56,5 +56,7 @@
 ## 反映後の確認
 
 - ルールのシミュレーションで、`teacherList/<uid>` が真の先生だけが `analytics/map` と `analytics/manual` を読み書きでき、生徒・未ログインでは両方とも拒否されることを確認します。
-- 先生で `analytics/map/links/test` に `{"from":"light/straight","to":"light/reflect-law","kind":"prereq"}` を書けること、空の項目名、不正な種類、余分な鍵を含めると拒否されることを確認します。`removed/test` には真偽値の `true`、`unitOf/test` には `"light"` が通り、それぞれ `false`、`"Light!"` が拒否されます。
+- 先生で `analytics/map/links/c-test` に `{"from":"light/straight","to":"light/reflect-law","kind":"prereq"}` を書けること、空の項目名、不正な種類、余分な鍵が拒否されることを確認します。鍵は `c-` に続く英小文字・数字が 1〜60 文字のものだけです。`links/test` や `links/c-X` は拒否されます。
+- `removed/b-light~straight--light~reflect-law--prereq` には真偽値の `true` が通り、`false` は拒否されます。鍵は `b-` に続く英小文字・数字・`~`・`-` だけで、`removed/c-test` は拒否されます。印を削除して元に戻せることも確認します。
+- `unitOf/test` には `"light"` が通り、`"Light!"` は拒否されます。画面では対応先を理科クエストの単元に限ります。
 - 練習モードを外し、先生で理科学習分析の「学習内容マップ」を開いて「更新」を押します。「マップを直すには」で始まる注意が消え、項目を選ぶと「つながりを足す」が押せれば、規則の読み取りが反映されています。書き込みの可否はシミュレーションでも確認してください。

@@ -1,11 +1,14 @@
 import { UNITS, CONCEPTS, conceptByKey, conceptsOfUnit, unitById } from '../map-data.js';
+import { LINKS } from '../map-links.js';
 import { linksOf, rikaUnitOfLesson } from '../map-logic.js';
-import { newLinkId, treeOf, validateNewLink } from '../map-edit-logic.js';
+import { newLinkId, treeOf, validKey, validateNewLink } from '../map-edit-logic.js';
 import { stageCounts } from '../score-logic.js';
 import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
 import { stackedBar } from '../lib/charts.js';
 
+// 描き直しで ctx が変わっても、保存の状態は同じストアで共有する
+const edits = new WeakMap();
 const kinds = [['prereq', '前提'], ['related', '関連'], ['advanced', '発展']];
 const option = (value, label) => el('option', { value }, label);
 const unitOptions = () => UNITS.map(u => option(u.id, u.title));
@@ -36,9 +39,10 @@ function tree(a, selected) {
 }
 
 function addLink(ctx, c, save, message) {
-  const kind = el('select', {}, kinds.map(([id, label]) => option(id, label)));
-  const target = el('select', {});
-  const unit = el('select', { onChange: update }, unitOptions());
+  const focus = 'add:' + c.key;
+  const kind = el('select', { 'data-focus-key': focus + ':kind' }, kinds.map(([id, label]) => option(id, label)));
+  const target = el('select', { 'data-focus-key': focus + ':target' });
+  const unit = el('select', { onChange: update, 'data-focus-key': focus + ':unit' }, unitOptions());
   function update() {
     target.replaceChildren(option('', '項目を選んでください'),
       ...conceptsOfUnit(unit.value).map(x => option(x.key, x.title)));
@@ -53,11 +57,16 @@ function addLink(ctx, c, save, message) {
       message.textContent = result.message;
       return;
     }
-    save(() => ctx.source.saveLink({ id: newLinkId(Date.now(), Math.random()), ...link }), message);
+    const removed = ctx.state.index.cloudMap.removed ?? {};
+    const builtin = LINKS.find(l => l.kind === link.kind && Object.hasOwn(removed, l.id) && removed[l.id] === true
+      && ((l.from === from && l.to === to) || (l.kind === 'related' && l.from === to && l.to === from)));
+    message.textContent = '';
+    save(() => builtin ? ctx.source.restoreLink(builtin.id)
+      : ctx.source.saveLink({ id: newLinkId(Date.now(), Math.random()), ...link }), focus);
   }
   return el('div', { class: 'map-add' }, el('label', {}, '種類', kind),
     el('label', {}, '相手の単元', unit), el('label', {}, '相手の項目', target),
-    el('button', { onClick: add }, 'つながりを足す'));
+    el('button', { onClick: add, 'data-focus-key': focus }, 'つながりを足す'));
 }
 
 function connections(ctx, c, save) {
@@ -70,17 +79,21 @@ function connections(ctx, c, save) {
     const link = a.links.find(l => l.kind === kind && (
       (l.from === c.key && l.to === key && kind !== 'prereq') ||
       (l.from === key && l.to === c.key && kind !== 'advanced')));
+    const focus = 'remove:' + link.id;
     function remove() {
       if (confirm('「' + other.title + '」とのつながりを消しますか？')) {
-        save(() => ctx.source.removeLink(link.id, link.id.startsWith('b-')), message);
+        save(() => ctx.source.removeLink(link.id, link.id.startsWith('b-')), focus, 'group:' + c.key + ':' + kind);
       }
     }
-    return item(a, other, false, el('button', { onClick: remove }, '消す'));
+    return item(a, other, false, el('button', {
+      onClick: remove, 'data-focus-key': focus,
+      'aria-label': unitById(other.unitId).title + ' ' + other.title + ' とのつながりを消す'
+    }, '消す'));
   }
   return el('section', {}, el('h2', {}, unitById(c.unitId).title + '　' + c.title),
     el('p', {}, '前提 = この項目より先に学んでおく項目　発展 = この項目の先にある項目'),
     el('p', {}, 'つながりは、再確認する候補を出すために使います。原因を決めるものではありません。'),
-    kinds.map(([kind, label]) => el('div', {}, el('h3', {}, label),
+    kinds.map(([kind, label]) => el('div', {}, el('h3', { tabindex: '-1', 'data-focus-key': 'group:' + c.key + ':' + kind }, label),
       groups[kind].length ? groups[kind].map(key => row(kind, key)) : 'なし')),
     addLink(ctx, c, save, message), message);
 }
@@ -90,18 +103,21 @@ function mappings(ctx, save) {
   const unitOf = index.cloudMap.unitOf;
   const units = new Map(Object.entries(index.units).filter(([, u]) => u.year == null || Number(u.year) === year)
     .sort(([, a], [, b]) => a.order - b.order).map(([id, u]) => [id, u.name ?? id]));
-  for (const u of analysis.unmappedLessonUnits) units.set(u.unitId, u.name);
+  for (const u of analysis.lessonUnits) units.set(u.unitId, u.name);
   function row([unitId, name]) {
-    const current = rikaUnitOfLesson({ unitId }, index.units, unitOf);
-    const message = el('div', { class: 'notices', role: 'alert' });
-    const select = el('select', { 'aria-label': name, 'data-focus-key': 'unitOf:' + unitId,
+    const header = el('th', { scope: 'row' }, name);
+    if (!validKey(unitId)) return el('tr', {}, header, el('td', {}, 'この単元の ID は保存に使えません'));
+    const automatic = rikaUnitOfLesson({ unitId }, index.units);
+    const manual = Object.hasOwn(unitOf, unitId) && unitById(unitOf[unitId]);
+    const current = manual?.id ?? automatic ?? '';
+    const focus = 'unitOf:' + unitId;
+    const select = el('select', { 'aria-label': name, 'data-focus-key': focus,
       onChange: () => {
         const value = select.value || null;
-        save(() => ctx.source.setUnitOf(unitId, value), message, () => { select.value = current ?? ''; });
-      } }, option('', '自動（同じ名前）'), unitOptions());
-    select.value = current ?? '';
-    return el('tr', {}, el('th', { scope: 'row' }, name),
-      el('td', {}, select, current && !unitOf[unitId] && el('small', {}, '名前が同じ'), message));
+        save(() => ctx.source.setUnitOf(unitId, value), focus, focus, () => { select.value = current; });
+      } }, option('', automatic ? '自動（同じ名前）' : '対応が決まっていません'), unitOptions());
+    select.value = current;
+    return el('tr', {}, header, el('td', {}, select, automatic && !manual && el('small', {}, '名前が同じ')));
   }
   return el('section', {}, el('h2', {}, '授業ログの単元との対応'),
     el('table', { class: 'records map-units' },
@@ -114,13 +130,42 @@ export function render(root, ctx) {
   const selected = conceptByKey(unitId + '/' + conceptId);
   const { analysis, index } = ctx.state;
   const panel = el('fieldset', { class: 'dashboard map-panel' });
-  panel.disabled = !index.mapWritable;
+  const status = el('div', { class: 'notices', role: 'status' });
+  const alert = el('div', { class: 'notices', role: 'alert' });
+  const edit = edits.get(ctx.store) ?? {};
+  edits.set(ctx.store, edit);
+  // クラスだけの切り替えでは、古い一覧のまま notices が空になる
+  if (edit.stale && edit.stale !== index && !ctx.state.notices?.length) {
+    edit.stale = null;
+    edit.error = '';
+    edit.status = '保存しました。';
+  }
+  function update(focus) {
+    panel.disabled = !index.mapWritable || !!edit.saving || !!edit.stale;
+    status.textContent = edit.status ?? '';
+    alert.textContent = edit.error ?? '';
+    if (focus && !panel.disabled) {
+      const target = [...panel.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focus);
+      target?.focus({ preventScroll: true });
+    }
+  }
+  update();
+  // 保存中だけ、描き直した画面の更新先を残す
+  if (edit.saving) edit.update = update;
 
-  async function save(write, message, undo) {
-    panel.disabled = true;
-    message.textContent = '';
+  async function save(write, focus, after = focus, undo) {
+    if (edit.saving || edit.stale || !ctx.state.index.mapWritable) {
+      undo?.();
+      return;
+    }
+    edit.saving = true;
+    edit.error = edit.status = '';
+    edit.update = update;
+    update();
+    let written = false;
     try {
       await write();
+      written = true;
       // 更新中の refresh は読み飛ばされるので、先の読みこみが済んでから読み直す
       if (ctx.state.refreshing) await new Promise(resolve => {
         const unsubscribe = ctx.store.subscribe(state => {
@@ -130,11 +175,20 @@ export function render(root, ctx) {
         });
       });
       if (ctx.state.status === 'ready') await ctx.store.refresh();
+      if (ctx.state.notices?.some(text => text.includes('読みこめなかった'))) throw new Error();
+      edit.status = '保存しました。';
     } catch {
-      undo?.();
-      message.textContent = '保存できませんでした。通信と書きこみの許可を確かめてください。';
+      if (written) {
+        edit.stale = ctx.state.index;
+        edit.error = '保存しましたが、新しい結果を読みこめませんでした。「更新」を押してください。';
+      } else {
+        undo?.();
+        edit.error = '保存できませんでした。通信と書きこみの許可を確かめてください。';
+      }
     } finally {
-      panel.disabled = !index.mapWritable;
+      edit.saving = false;
+      edit.update(written ? after : focus);
+      edit.update = null;
     }
   }
   const outline = tree(analysis, selected);
@@ -142,6 +196,6 @@ export function render(root, ctx) {
     mappings(ctx, save));
   root.replaceChildren(el('div', { class: 'dashboard' },
     !index.mapWritable && el('div', { class: 'notices' },
-      'マップを直すには、Firebase の規則に先生用の置き場所を足す必要があります（docs/setup/rules.md）'), panel));
+      'マップを直すには、Firebase の規則に先生用の置き場所を足す必要があります（docs/setup/rules.md）'), status, alert, panel));
   outline.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
 }
