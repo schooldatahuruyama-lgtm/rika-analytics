@@ -30,7 +30,7 @@
 
 **してはいけないこと**
 
-- 氏名・学年・組・出席番号・生徒 ID・クラス名・学校名を AI に送ること。
+- 氏名・生徒の学年・組・出席番号・生徒 ID・クラス名・学校名を AI に送ること（教材の対象学年は送ってよい）。
 - 先生が押していないのに送ること。練習モードで外へ送ること。
 - AI の文を、事実のように出すこと（必ず「AI の案」と分かる形。原因は「見立て」「可能性」と書く）。
 - 根拠の無い AI の文を、根拠があるように出すこと（AI が挙げた根拠が、送ったデータに無ければ捨てる）。
@@ -126,7 +126,7 @@ analytics/ai/chat/<クラス>/<単元>/<id>: { at, question, answer }      （�
 - `data` は形と長さを確かめ、決めた欄だけを取り出して AI に渡す（余分な欄・`token` は渡さない）。指示の文（プロンプト）は Worker の中に置く。
 - AI は `OPENAI_API_KEY`・`OPENAI_MODEL`（と、差しかえ用の `AI_URL`。無ければ OpenAI の Responses API）で呼ぶ。`store: false`、出力は JSON の形を指定、長さの上限つき。
 - 返すのは `{ ok: true, result, model }` か `{ ok: false, error }`。`error` は `ai-config`（設定なし）・`ai-key`・`ai-busy`・`ai-failed`・`denied`・`bad`・`toobig`。鍵・生徒の文を記録（ログ）に出さない。
-- `GET /ping` は `{ ok: true, version }`。
+- `GET /ping` は `{ok:true}`。
 
 ## 7. うまくいかないとき
 
