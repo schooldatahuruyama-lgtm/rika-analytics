@@ -14,6 +14,7 @@ import * as student from './views/student.js';
 import * as concept from './views/concept.js';
 import * as growth from './views/growth.js';
 import * as map from './views/map.js';
+import * as ai from './views/ai.js';
 
 const now = Date.now;
 async function createSource() {
@@ -24,13 +25,13 @@ async function createSource() {
   const auth = createAuth({ storage: localStorage, fetch, now });
   const net = createNet({ fetch, auth });
   const cache = createCache({ indexedDB });
-  return createRepo({ net, cache, auth, now });
+  return createRepo({ net, cache, auth, now, fetch });
 }
 
 const source = await createSource();
 const store = createStore({ source, analyze, config: CONFIG, now, setInterval, clearInterval });
 const root = document.getElementById('app');
-const views = { home, student, concept, growth, map };
+const views = { home, student, concept, growth, map, ai };
 let previous;
 
 function draw() {
@@ -38,9 +39,11 @@ function draw() {
   const route = parseRoute(location.hash);
   const ctx = { state, store, route, source };
   const { status, analysis, classId, unitId } = state;
+  if (status !== 'ready') ai.clearSession(store);
   const sameHash = previous?.hash === location.hash;
   const samePage = sameHash && previous.status === status
     && previous.classId === classId && previous.unitId === unitId;
+  if (!samePage) document.body?.querySelector('.ai-preview')?.close();
   const focusKey = document.activeElement?.dataset.focusKey;
   const top = window.scrollY;
   const openKeys = new Set();
@@ -70,6 +73,12 @@ function draw() {
 store.subscribe(draw);
 window.addEventListener('hashchange', draw);
 window.addEventListener('storage', event => {
-  if (event.key === CONFIG.auth.key) store.refresh();
+  if (event.key !== CONFIG.auth.key && event.key !== null) return;
+  // 削除の通知が届く前に同じ先生が入り直している場合もある。
+  if (!source.demo && event.newValue === null) {
+    ai.clearSession(store);
+    previous = null;
+  }
+  store.refresh();
 });
 store.start();

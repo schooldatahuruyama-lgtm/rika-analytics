@@ -1,3 +1,4 @@
+import { createAiClient } from './ai-client.js';
 import { validKey } from './map-edit-logic.js';
 import { unitById } from './map-data.js';
 import { CONFIG } from './config.js';
@@ -72,7 +73,106 @@ export function mapActions(write, now) {
   };
 }
 
-export function createRepo({ net, cache, auth, now }) {
+const reviewKey = key => typeof key === 'string' && /^[a-z]{1,20}-[0-9]{1,2}$/.test(key);
+const chatKey = id => typeof id === 'string' && /^q-[a-z0-9]{1,40}$/.test(id);
+const modelName = model => typeof model === 'string' && /^.{0,100}$/s.test(model);
+const shortText = (text, max) => typeof text === 'string' && text.length <= max;
+
+function aiPath(scope, id, unitId) {
+  if (!['class', 'student'].includes(scope) || !validKey(id) || !validKey(unitId)) throw new SourceError('server');
+  return 'analytics/ai/' + scope + '/' + id + '/' + unitId;
+}
+
+function chatPath(classId, unitId) {
+  if (!validKey(classId) || !validKey(unitId)) throw new SourceError('server');
+  return 'analytics/ai/chat/' + classId + '/' + unitId;
+}
+
+function readReview(value) {
+  const { state, note } = table(value);
+  if (!['adopted', 'rejected'].includes(state) || (note !== undefined && !shortText(note, CONFIG.ai.noteMax))) return null;
+  return note ? { state, note } : { state };
+}
+
+function readResult(text) {
+  if (!shortText(text, CONFIG.ai.resultMaxChars)) return null;
+  try {
+    const result = JSON.parse(text);
+    return table(result) === result ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+function resultText(result) {
+  const text = JSON.stringify(result);
+  if (table(result) !== result || !shortText(text, CONFIG.ai.resultMaxChars)) throw new SourceError('server');
+  return text;
+}
+
+function validChat({ id, at, question, answer }) {
+  return chatKey(id) && Number.isFinite(at) && shortText(question, CONFIG.ai.questionMax)
+    && Array.isArray(answer?.answer) && answer.answer.every(row =>
+      ['fact', 'guess'].includes(row?.kind) && typeof row.text === 'string'
+      && Array.isArray(row.evidence) && row.evidence.every(key => typeof key === 'string'));
+}
+
+// 練習モードでは同じ形のデータをメモリだけに置く。
+export function aiActions(net) {
+  async function loadChat(classId, unitId) {
+    const rows = table(await net.get(chatPath(classId, unitId)));
+    const entries = [];
+    for (const [id, row] of Object.entries(rows)) {
+      const { at, question, answer } = table(row);
+      const entry = { id, at, question, answer: readResult(answer) };
+      if (validChat(entry)) entries.push(entry);
+    }
+    return entries.sort((a, b) => b.at - a.at);
+  }
+
+  return {
+    loadAi: asSource(async (scope, id, unitId) => {
+      const row = table(await net.get(aiPath(scope, id, unitId)));
+      const result = readResult(row.result);
+      if (!result || !modelName(row.model) || !Number.isInteger(row.createdAt)
+        || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
+      const review = {};
+      for (const [key, value] of Object.entries(table(row.review))) {
+        const item = readReview(value);
+        if (reviewKey(key) && item) review[key] = item;
+      }
+      return { createdAt: row.createdAt, model: row.model, result, review };
+    }),
+    saveAi: asSource((scope, id, unitId, { createdAt, model, result }) => {
+      const path = aiPath(scope, id, unitId);
+      if (!Number.isFinite(createdAt) || !modelName(model)) throw new SourceError('server');
+      return net.put(path, { createdAt, model, result: resultText(result) });
+    }),
+    saveReview: asSource((scope, id, unitId, key, value) => {
+      if (!reviewKey(key)) throw new SourceError('server');
+      const path = aiPath(scope, id, unitId) + '/review/' + key;
+      if (value === null) return net.remove(path);
+      const review = readReview(value);
+      if (!review) throw new SourceError('server');
+      return net.put(path, review);
+    }),
+    loadChat: asSource(loadChat),
+    saveChat: asSource(async (classId, unitId, entry) => {
+      const path = chatPath(classId, unitId);
+      if (!validChat(entry)) throw new SourceError('server');
+      const { id, at, question, answer } = entry;
+      await net.put(path + '/' + id, { at, question, answer: resultText(answer) });
+      try {
+        const rows = await loadChat(classId, unitId);
+        await Promise.allSettled(rows.slice(CONFIG.ai.chatKeep).map(row => net.remove(path + '/' + row.id)));
+      } catch {
+        // 質問は保存ずみ。古い質問は次の保存のときにも整理する。
+      }
+    })
+  };
+}
+
+export function createRepo({ net, cache, auth, now, fetch }) {
   async function loadIndex() {
     const uid = auth.uid();
     if (!uid) throw new SourceError('signed-out');
@@ -210,6 +310,7 @@ export function createRepo({ net, cache, auth, now }) {
   return {
     demo: false, uid: () => auth.uid(), loadIndex: asSource(loadIndex), loadClass: asSource(loadClass),
     ...mapActions(write, now),
+    ai: createAiClient({ fetch, auth }), ...aiActions(net),
     async clearLocal() {
       try {
         await cache.clear();

@@ -1,9 +1,37 @@
+import { CONFIG } from '../config.js';
 import { DEMO } from './demo-data.js';
-import { mapActions, readChunks, SourceError } from '../repo.js';
+import { demoResult } from './demo-ai.js';
+import { aiActions, mapActions, readChunks, SourceError } from '../repo.js';
 
 const dayInJapan = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' });
 
-export function createDemoSource({ now }) {
+function memory() {
+  const root = Object.create(null);
+  function parent(path) {
+    const keys = path.split('/');
+    const key = keys.pop();
+    let node = root;
+    for (const name of keys) node = node[name] ??= Object.create(null);
+    return { node, key };
+  }
+
+  return {
+    get(path) {
+      const { node, key } = parent(path);
+      return node[key];
+    },
+    put(path, value) {
+      const { node, key } = parent(path);
+      node[key] = value;
+    },
+    remove(path) {
+      const { node, key } = parent(path);
+      delete node[key];
+    }
+  };
+}
+
+export function createDemoSource({ now, demoDelayMs = CONFIG.ai.demoDelayMs }) {
   const index = structuredClone(DEMO.index);
 
   function write(group, id, value) {
@@ -36,6 +64,14 @@ export function createDemoSource({ now }) {
   return {
     demo: true, uid: () => null, loadClass, async loadIndex() { return structuredClone(index); },
     ...mapActions(write, now),
+    ai: {
+      configured: true,
+      async request(kind, data) {
+        if (demoDelayMs) await new Promise(resolve => setTimeout(resolve, demoDelayMs));
+        return { result: demoResult(kind, data), model: '練習用の見本' };
+      }
+    },
+    ...aiActions(memory()),
     async clearLocal() { index.cloudMap = structuredClone(DEMO.index.cloudMap); }
   };
 }

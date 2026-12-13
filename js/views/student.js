@@ -1,3 +1,4 @@
+import { studentBox } from './ai.js';
 import { CONFIG, stageInfo } from '../config.js';
 import { studentDetail } from '../analysis.js';
 import { conceptByKey } from '../map-data.js';
@@ -107,5 +108,5 @@ export function render(root, ctx) {
   const shown = root.querySelector('.answers tbody')?.childElementCount;
   root.replaceChildren(el('div', { class: 'dashboard' }, heading(state, st, pos),
     evidence(a, sid), timeline(state, sid), trace(a, sid), answersTable(answers, shown),
-    reflections(a.selfEval[sid].lessons)));
+    reflections(a.selfEval[sid].lessons), studentBox(ctx, sid)));
 }
