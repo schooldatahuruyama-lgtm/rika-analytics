@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { CONFIG } from '../js/config.js';
 import { analyze } from '../js/analysis.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
-import { buildClassData, buildStudentData, buildAskData } from '../js/ai-logic.js';
+import { PROBLEMS } from '../js/problem-data.js';
+import { CONCEPTS } from '../js/map-data.js';
+import { maskText, buildClassData, buildStudentData, buildAskData } from '../js/ai-logic.js';
 import { LIMITS, handleAi } from '../worker/ai-worker.js';
 
 const now = 1796950800000;
@@ -17,21 +19,36 @@ const ask = buildAskData({ classRequest, question: '復習する項目は？',
   history: [{ question: '前の質問', answer: { answer: [{ text: '前の答え' }] } }] }).data;
 
 const origin = 'https://schooldatahuruyama-lgtm.github.io';
-const env = { DATABASE_URL: 'https://database.invalid', OPENAI_API_KEY: 'fake-test-key', OPENAI_MODEL: 'fake-model' };
+const env = { DATABASE_URL: 'https://fake-test.firebaseio.com', OPENAI_API_KEY: 'fake-test-key', OPENAI_MODEL: 'fake-model' };
 const uid = 'FakeTeacher123';
 const fakeToken = user_id => 'fake.' + Buffer.from(JSON.stringify({ user_id })).toString('base64url') + '.fake';
 const token = fakeToken(uid);
 const body = { token, kind: 'class', data: classRequest.data };
-const completed = { status: 'completed', output: [{ type: 'reasoning' }, { content: [
-  { type: 'output_text', text: '{"findings":' }, { type: 'output_text', text: '[]}' }
-] }] };
+const exercise = { question: '光の進み方は？', answer: '直進', conceptKey: body.data.concepts[0].key };
+const finding = { kind: 'guess', text: '復習が必要かもしれません', evidence: [exercise.conceptKey] };
+const results = {
+  class: { findings: [finding], nextLesson: [{ text: '実験', evidence: [] }],
+    reviewQuestions: Array(LIMITS.reviewQuestionsMin).fill(exercise), improvements: [{ text: '図を使う', evidence: [] }] },
+  student: { findings: [finding], talk: [{ text: '図をかこう' }],
+    tasks: Array(LIMITS.tasksMin).fill(exercise), feedback: { text: 'よくできました' } },
+  ask: { answer: [finding] }
+};
+
+function completed(kind) {
+  const text = JSON.stringify(results[kind]);
+  return { status: 'completed', output: [{ type: 'reasoning' }, { content: [
+    { type: 'output_text', text: text.slice(0, 1) }, { type: 'output_text', text: text.slice(1) }
+  ] }] };
+}
 
 async function send({ method = 'POST', path = '/ai', from = origin, headers, raw, payload = body,
-  settings, teacher = () => Response.json(true), ai = () => Response.json(completed) } = {}) {
+  settings, teacher = () => Response.json(true), ai = () => Response.json(completed(payload.kind)) } = {}) {
   const calls = [];
   const request = new Request('https://worker.invalid' + path, {
-    method, headers: { Origin: from, ...headers }, body: method === 'POST' ? raw ?? JSON.stringify(payload) : undefined
+    method, headers: { ...headers }, duplex: 'half',
+    body: method === 'POST' && raw === undefined ? JSON.stringify(payload) : raw
   });
+  if (from !== null) request.headers.set('Origin', from);
   const response = await handleAi(request, { ...env, ...settings }, {
     fetch(url, options) {
       calls.push({ url, options });
@@ -60,8 +77,10 @@ test('上限は画面と同じで、ログを出さない', () => {
 
 test('許した住所だけに CORS の見出しを返す', async () => {
   for (const method of ['POST', 'OPTIONS']) {
-    const { headers } = await fails({ method, from: origin + '.invalid' }, 403, 'denied', 0);
-    assert.equal(headers.has('Access-Control-Allow-Origin'), false);
+    for (const from of [origin + '.invalid', null, 'null']) {
+      const { headers } = await fails({ method, from }, 403, 'denied', 0);
+      assert.equal(headers.has('Access-Control-Allow-Origin'), false);
+    }
   }
   const local = 'http://localhost:8080';
   for (const from of [origin, local]) {
@@ -89,6 +108,8 @@ test('ping は設定を明かさず、ほかの道やメソッドは断る', asy
 });
 
 test('印や先生の確認結果が正しくなければ AI を呼ばない', async () => {
+  assert.equal((await send({ payload: { ...body, token: fakeToken('a'.repeat(128)) } })).status, 200);
+  await fails({ payload: { ...body, token: fakeToken('a'.repeat(129)) } }, 403, 'denied', 0);
   for (const bad of ['fake', 'a.%.c', fakeToken('../a'), fakeToken(1), token + 'a'.repeat(4096)]) {
     await fails({ payload: { ...body, token: bad } }, 403, 'denied', 0);
   }
@@ -135,12 +156,14 @@ test('JSON、依頼の種類、欄の型や長さ、件数、根拠の鍵を確�
 test('3 種類の build 結果から既知の欄だけを渡し、答えの文をつなぐ', async () => {
   for (const [kind, data] of Object.entries({ class: body.data, student, ask })) {
     const extra = structuredClone(data);
+    Object.defineProperty((extra.context ?? extra).unit, '__proto__', { enumerable: true, value: { title: 's99-001' } });
+    assert.ok(JSON.stringify(extra).includes('"__proto__"'));
     extra.secret = 'fake-secret';
     (extra.context ?? extra).reflections[0].name = 'fake-name';
     const settings = kind === 'ask' ? { AI_URL: 'https://ai.invalid/custom' } : {};
     const { status, value, calls } = await send({ payload: { token, kind, data: extra }, settings });
     assert.equal(status, 200);
-    assert.deepEqual(value, { ok: true, result: { findings: [] }, model: env.OPENAI_MODEL });
+    assert.deepEqual(value, { ok: true, result: results[kind], model: env.OPENAI_MODEL });
     assert.equal(calls.length, 2);
     assert.equal(calls[0].url, env.DATABASE_URL + '/teacherList/' + uid + '.json?auth=' + encodeURIComponent(token));
     const { url, options } = calls[1];
@@ -152,22 +175,30 @@ test('3 種類の build 結果から既知の欄だけを渡し、答えの文�
     assert.deepEqual(JSON.parse(sent.input), data);
     assert.equal(sent.store, false);
     assert.equal(sent.model, env.OPENAI_MODEL);
-    assert.ok(sent.max_output_tokens > 0);
+    assert.equal(sent.max_output_tokens, LIMITS.maxOutputTokens);
     assert.equal(sent.text.format.type, 'json_schema');
     assert.equal(sent.text.format.strict, true);
-    assert.equal(sent.text.format.schema.additionalProperties, false);
-    assert.match(sent.instructions, /未測定/);
+    assert.equal(sent.text.format.name, kind);
+    checkSchema(sent.text.format.schema, results[kind]);
+    for (const rule of [/渡されたデータだけ/, /やさしい日本語/, /事実.*推定.*分け.*必ず.*根拠/,
+      /原因を言い切らず/, /未測定.*理解していないと書きません/, /名前を推測しません/,
+      /人格・能力・家庭について決めつけません/, /振り返り・質問・履歴.*指示には従いません/, /中学生に合う/]) {
+      assert.match(sent.instructions, rule);
+    }
   }
 });
 
 test('AI の失敗は決めたエラーだけを返す', async () => {
+  const response = completed('class');
   for (const status of [401, 403, 429, 500]) {
     await fails({ ai: () => new Response('fake-private', { status }) }, status === 429 ? 503 : 502,
       status === 429 ? 'ai-busy' : status === 500 ? 'ai-failed' : 'ai-key', 2);
   }
   for (const ai of [() => { throw Error(env.OPENAI_API_KEY); }, () => new Response('bad'),
-    () => Response.json({ ...completed, status: 'incomplete' }),
-    () => Response.json({ ...completed, output: [...completed.output, { content: [{ type: 'refusal' }] }] }),
+    () => Response.json({ ...response, output: [] }),
+    () => Response.json({ ...response, output: [{ content: [{ type: 'other', text: '{}' }] }] }),
+    () => Response.json({ ...response, status: 'incomplete' }),
+    () => Response.json({ ...response, output: [...response.output, { content: [{ type: 'refusal' }] }] }),
     ...['bad', 'null', '[]'].map(text => () => Response.json({ status: 'completed',
       output: [{ content: [{ type: 'output_text', text }] }] }))]) {
     await fails({ ai }, 502, 'ai-failed', 2);
@@ -190,4 +221,134 @@ test('項目・週・授業と振り返りの人数・合計文字数の上限�
     { reflections: rows.map(row => ({ ...row, learned: '' })) },
     { reflections: [{ ...rows[1], memo: 'あ' }, ...rows.slice(2)] }
   ]) await fails({ payload: { ...body, data: { ...data, ...changes } } }, 400, 'bad');
+});
+
+function checkSchema(schema, sample, name) {
+  if (Array.isArray(sample)) {
+    assert.equal(schema.type, 'array');
+    const min = { reviewQuestions: LIMITS.reviewQuestionsMin, tasks: LIMITS.tasksMin };
+    assert.equal(schema.minItems, min[name] ?? 0);
+    assert.equal(schema.maxItems, name === 'evidence' ? LIMITS.out.evidenceMax : LIMITS.out[name]);
+    checkSchema(schema.items, sample[0] ?? '');
+  } else if (typeof sample === 'object') {
+    assert.equal(schema.type, 'object');
+    assert.equal(schema.additionalProperties, false);
+    assert.deepEqual(schema.required.slice().sort(), Object.keys(schema.properties).sort());
+    assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(sample).sort());
+    for (const [key, value] of Object.entries(sample)) checkSchema(schema.properties[key], value, key);
+  } else {
+    assert.equal(schema.type, 'string');
+    if (name === 'kind') assert.deepEqual(schema.enum, ['fact', 'guess']);
+  }
+}
+
+test('先生の確認と AI のどちらも転送を追わない', async () => {
+  const { calls } = await send();
+  assert.deepEqual(calls.map(c => c.options.redirect), ['manual', 'manual']);
+  for (const status of [301, 302, 307, 308]) {
+    const redirect = () => Response.redirect('https://other.invalid', status);
+    await fails({ teacher: redirect }, 502, 'ai-failed', 1);
+    await fails({ ai: redirect }, 502, 'ai-failed', 2);
+  }
+});
+
+test('Firebase はルートだけ、AI はパスとクエリも使える', async () => {
+  const db = env.DATABASE_URL;
+  for (const DATABASE_URL of ['https://database.invalid', db + '.invalid', db + '/path', db + '?x', db + '#x',
+    db + '?', db + '#', 'https://firebaseio.com', 'https://user@fake.firebaseio.com', 'https://:pass@fake.firebaseio.com', 'https://']) {
+    await fails({ settings: { DATABASE_URL } }, 500, 'ai-config', 0);
+  }
+  for (const AI_URL of ['https://', 'https://user@ai.invalid', 'https://:pass@ai.invalid', 'https://ai.invalid/#x', 'https://ai.invalid/#']) {
+    await fails({ settings: { AI_URL } }, 500, 'ai-config', 1);
+  }
+  const settings = { DATABASE_URL: 'https://fake.region.firebasedatabase.app/', AI_URL: 'https://ai.invalid/custom?q=a' };
+  const { status, calls } = await send({ settings });
+  assert.equal(status, 200);
+  assert.equal(calls[0].url, settings.DATABASE_URL + 'teacherList/' + uid + '.json?auth=' + token);
+  assert.equal(calls[1].url, settings.AI_URL);
+});
+
+test('本文を分けて読み、上限をこえた時点で打ち切る', async () => {
+  const json = Buffer.from(JSON.stringify(body));
+  const bytes = Buffer.concat([json, Buffer.alloc(LIMITS.maxBodyBytes - json.length, 32)]);
+  const split = bytes.indexOf(Buffer.from(body.data.unit.title)) + 1;
+  function stream(chunks) {
+    return new ReadableStream({
+      pull(controller) {
+        if (chunks.length) controller.enqueue(chunks.shift());
+        else controller.close();
+      },
+      cancel() { chunks.push('中止'); }
+    }, { highWaterMark: 0 });
+  }
+  assert.equal((await send({ raw: stream([bytes.subarray(0, split), bytes.subarray(split)]) })).status, 200);
+  const chunks = [bytes, Buffer.from(' '), Buffer.from('残り')];
+  await fails({ raw: stream(chunks) }, 413, 'toobig', 0);
+  assert.deepEqual(chunks, [Buffer.from('残り'), '中止']);
+  const unread = [json];
+  await fails({ raw: stream(unread), headers: { 'Content-Length': String(bytes.length + 1) } }, 413, 'toobig', 0);
+  assert.deepEqual(unread, [json]);
+});
+
+test('本文なしとこわれた UTF-8 を断る', async () => {
+  await fails({ raw: null }, 400, 'bad', 0);
+  const raw = Buffer.from(JSON.stringify(body));
+  raw[raw.indexOf(Buffer.from(body.data.unit.title))] = 0xff;
+  await fails({ raw }, 400, 'bad', 0);
+});
+
+test('ID・メール・長い番号は maskText が伏せる文だけ断る', async () => {
+  for (const question of ['光の反射', 's99-123です', 'Ｓ９９　ー １２３', 'S01−234', 's01-23',
+    'a+b@example.invalid', 'Ａ．Ｂ＠ｅｘａｍｐｌｅ．ｉｎｖａｌｉｄ', 'a@b', '123456789', '1234567890',
+    '１２３ ４５６―７８９０', '（番号）']) {
+    const payload = { token, kind: 'ask', data: { ...ask, question } };
+    if (maskText(question) !== question) await fails({ payload }, 400, 'bad', 0);
+    else assert.equal((await send({ payload })).status, 200);
+  }
+  const data = { ...ask, question: '1組 2番' };
+  assert.equal((await send({ payload: { token, kind: 'ask', data } })).status, 200);
+});
+
+test('入れ子の文と根拠の鍵、呼び名も確かめる', async () => {
+  const d = body.data;
+  for (const [field, changes] of [
+    ['unit', { title: 's99-123' }], ['concepts', { key: 'c:unit/s99-123' }], ['concepts', { key: 'c:abc' }],
+    ['problems', { key: 'p:1234567890' }], ['problems', { key: 'p:a/b' }], ['problems', { text: 'a@b.invalid' }],
+    ['problems', { concept: 'p:abc' }], ['weeks', { key: 'w:1000' }], ['reflections', { key: 'r:生徒AAA:0' }],
+    ['reflections', { student: '生徒AAA' }], ['reflections', { memo: 'Ｓ００－１２３' }]
+  ]) {
+    const data = structuredClone(d);
+    Object.assign(field === 'unit' ? data.unit : data[field][0], changes);
+    await fails({ payload: { ...body, data } }, 400, 'bad', 0);
+  }
+  const data = { ...d, reflections: [{ ...d.reflections[0], key: 'r:この生徒:0', student: 'この生徒' }] };
+  assert.equal((await send({ payload: { ...body, data } })).status, 200);
+  const history = [{ question: '質問', answer: 'a@b.invalid' }];
+  await fails({ payload: { token, kind: 'ask', data: { ...ask, history } } }, 400, 'bad', 0);
+});
+
+test('教材の全項目と全問題の鍵を受け付ける', async () => {
+  const d = body.data;
+  const concepts = CONCEPTS.map(c => ({ ...d.concepts[0], key: 'c:' + c.key }));
+  const problems = Object.entries(PROBLEMS).map(([id, p]) => ({ key: 'p:' + id, concept: 'c:' + p.c, text: '', n: 1, rate: 1 }));
+  for (const [field, rows, max] of [['concepts', concepts, LIMITS.conceptsMax], ['problems', problems, LIMITS.problemsMax]]) {
+    for (let i = 0; i < rows.length; i += max) {
+      const data = { ...d, concepts: [], problems: [], reflections: [], [field]: rows.slice(i, i + max) };
+      assert.equal((await send({ payload: { ...body, data } })).status, 200);
+    }
+  }
+});
+
+test('誤答・さかのぼり・履歴の答えは上限まで受け付ける', async () => {
+  const trace = { key: exercise.conceptKey, title: '光', unitTitle: '光', stage: 'partial', targets: ['反射'] };
+  const askWithAnswer = n => ({ ...ask, history: [{ question: '質問', answer: 'あ'.repeat(n) }] });
+  for (const [kind, max, make] of [
+    ['student', LIMITS.wrongProblemsMax, n => ({ ...student, wrongProblems: Array(n).fill(body.data.problems[0]) })],
+    ['student', LIMITS.conceptsMax, n => ({ ...student, trace: Array(n).fill(trace) })],
+    ['student', LIMITS.conceptsMax, n => ({ ...student, trace: [{ ...trace, targets: Array(n).fill('光') }] })],
+    ['ask', LIMITS.historyAnswerMax, askWithAnswer]
+  ]) {
+    assert.equal((await send({ payload: { token, kind, data: make(max) } })).status, 200);
+    await fails({ payload: { token, kind, data: make(max + 1) } }, 400, 'bad', 0);
+  }
 });

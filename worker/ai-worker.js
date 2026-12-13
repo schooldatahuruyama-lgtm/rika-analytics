@@ -18,8 +18,16 @@ function check(ok) {
 }
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+// ai-logic.js の maskText と同じ形を探す。組と出席番号はブラウザで伏せる。
+function hasPrivateText(text) {
+  const plain = text.replace(/[！-～]/g, c => c.normalize('NFKC'))
+    .replace(/[\p{Dash}ーｰ]/gu, c => '-'.padEnd(c.length));
+  return /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}/i.test(plain);
+}
+
 const field = valid => value => {
   check(valid(value));
+  if (typeof value === 'string') check(!hasPrivateText(value));
   return value;
 };
 const record = fields => value => {
@@ -31,7 +39,11 @@ const list = (max, read) => value => {
   return value.map(read);
 };
 const text = max => field(v => typeof v === 'string' && v.length <= max);
-const key = field(v => typeof v === 'string' && /^[cprw]:[^\s]{1,160}$/.test(v));
+const key = pattern => field(v => typeof v === 'string' && pattern.test(v));
+const conceptKey = key(/^c:[a-z0-9_-]{1,40}\/[a-z0-9_-]{1,60}$/i);
+const problemKey = key(/^p:[A-Za-z0-9_.-]{1,80}$/);
+const reflectionKey = key(/^r:(生徒[A-Z]{1,2}|この生徒):[0-9]{1,3}$/);
+const weekKey = key(/^w:[0-9]{1,3}$/);
 const date = field(v => typeof v === 'string' && (v === '' || /^\d{4}-\d\d-\d\d$/.test(v)));
 const count = field(v => Number.isSafeInteger(v) && v >= 0);
 const number = field(Number.isFinite);
@@ -42,10 +54,10 @@ const unit = record({ title, grade: count });
 const stages = ['applied', 'retained', 'understood', 'partial', 'none', 'unmeasured'];
 const stage = field(v => stages.includes(v));
 const counts = record(Object.fromEntries(stages.map(name => [name, count])));
-const problem = { key, concept: key, text: title };
+const problem = { key: problemKey, concept: conceptKey, text: title };
 const sentence = text(LIMITS.textMax);
-const reflection = { key, lesson: count, level: nullable, learned: sentence, question: sentence, memo: sentence };
-const student = field(v => typeof v === 'string' && /^生徒[A-Z]{1,2}$/.test(v));
+const reflection = { key: reflectionKey, lesson: count, level: nullable, learned: sentence, question: sentence, memo: sentence };
+const student = field(v => typeof v === 'string' && /^(生徒[A-Z]{1,2}|この生徒)$/.test(v));
 
 function reflections(individual) {
   const fields = individual ? { ...reflection, date, title } : { ...reflection, student };
@@ -66,10 +78,10 @@ function reflections(individual) {
 
 const classData = record({
   unit,
-  concepts: list(LIMITS.conceptsMax, record({ key, title, counts, understoodRate: nullable })),
+  concepts: list(LIMITS.conceptsMax, record({ key: conceptKey, title, counts, understoodRate: nullable })),
   problems: list(LIMITS.problemsMax, record({ ...problem, n: count, rate: number })),
-  prereqs: list(LIMITS.conceptsMax, record({ key, title, unitTitle: title, counts })),
-  weeks: list(LIMITS.weeksMax, record({ key, end: date, avg: nullable })),
+  prereqs: list(LIMITS.conceptsMax, record({ key: conceptKey, title, unitTitle: title, counts })),
+  weeks: list(LIMITS.weeksMax, record({ key: weekKey, end: date, avg: nullable })),
   lessons: list(LIMITS.lessonsMax, record({ index: count, date, title })),
   reflections: reflections(false), truncated: boolean
 });
@@ -77,14 +89,14 @@ const classData = record({
 const studentData = record({
   unit,
   concepts: list(LIMITS.conceptsMax, record({
-    key, title, stage, score: nullable, count, firstTryCount: count, firstTryCorrect: count,
+    key: conceptKey, title, stage, score: nullable, count, firstTryCount: count, firstTryCorrect: count,
     retryCount: count, retryCorrect: count, retained: boolean
   })),
   wrongProblems: list(LIMITS.wrongProblemsMax, record(problem)),
   trace: list(LIMITS.conceptsMax, record({
-    key, title, unitTitle: title, stage, targets: list(LIMITS.conceptsMax, title)
+    key: conceptKey, title, unitTitle: title, stage, targets: list(LIMITS.conceptsMax, title)
   })),
-  weeks: list(LIMITS.weeksMax, record({ key, end: date, score: nullable })),
+  weeks: list(LIMITS.weeksMax, record({ key: weekKey, end: date, score: nullable })),
   selfEval: record({ avg: nullable, gap: field(v => v === null || v === 'over' || v === 'under') }),
   reflections: reflections(true)
 });
@@ -168,6 +180,37 @@ function readAnswer(response) {
   return result;
 }
 
+async function readBody(body) {
+  const reader = body.getReader();
+  const bytes = new Uint8Array(LIMITS.maxBodyBytes);
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > bytes.length) {
+        reader.cancel().catch(() => {});
+        return null;
+      }
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size));
+}
+
+function httpsUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.href.includes('#')) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleAi(request, env, { fetch }) {
   const from = request.headers.get('Origin');
   const allowed = from && (from === origin || (env.ALLOWED_ORIGINS ?? '').split(',').some(s => s.trim() === from));
@@ -189,8 +232,9 @@ export async function handleAi(request, env, { fetch }) {
   if (Number(request.headers.get('Content-Length')) > LIMITS.maxBodyBytes) return fail(413, 'toobig');
   let token, kind, data;
   try {
-    const raw = await request.text();
-    if (new TextEncoder().encode(raw).length > LIMITS.maxBodyBytes) return fail(413, 'toobig');
+    check(request.body);
+    const raw = await readBody(request.body);
+    if (raw === null) return fail(413, 'toobig');
     const body = JSON.parse(raw);
     check(object(body) && Object.hasOwn(body, 'token'));
     token = body.token;
@@ -204,22 +248,26 @@ export async function handleAi(request, env, { fetch }) {
   // 印の署名は Firebase が確かめる。AI に印や uid は渡さない。
   const uid = userId(token);
   if (!uid) return fail(403, 'denied');
-  const db = env.DATABASE_URL;
-  if (!db?.startsWith('https://')) return fail(500, 'ai-config');
+  const db = httpsUrl(env.DATABASE_URL);
+  if (!db || db.pathname !== '/' || db.href.includes('?') ||
+      !(db.hostname.endsWith('.firebaseio.com') || db.hostname.endsWith('.firebasedatabase.app'))) {
+    return fail(500, 'ai-config');
+  }
   try {
-    const url = db.replace(/\/$/, '') + '/teacherList/' + uid + '.json?auth=' + encodeURIComponent(token);
-    const teacher = await fetch(url, { redirect: 'error' });
+    const url = db.origin + '/teacherList/' + uid + '.json?auth=' + encodeURIComponent(token);
+    const teacher = await fetch(url, { redirect: 'manual' });
+    if (teacher.status >= 300 && teacher.status < 400) return fail(502, 'ai-failed');
     if (teacher.status !== 200 || (await teacher.text()).trim() !== 'true') return fail(403, 'denied');
   } catch {
     return fail(502, 'ai-failed');
   }
 
   const model = env.OPENAI_MODEL, apiKey = env.OPENAI_API_KEY;
-  const url = env.AI_URL || responsesUrl;
-  if (!model?.trim() || !apiKey?.trim() || !url.startsWith('https://')) return fail(500, 'ai-config');
+  const url = httpsUrl(env.AI_URL || responsesUrl);
+  if (!model?.trim() || !apiKey?.trim() || !url) return fail(500, 'ai-config');
   try {
-    const response = await fetch(url, {
-      method: 'POST', redirect: 'error',
+    const response = await fetch(url.href, {
+      method: 'POST', redirect: 'manual',
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model, store: false, max_output_tokens: LIMITS.maxOutputTokens,
