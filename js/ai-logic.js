@@ -32,16 +32,16 @@ function hideText(text, names, labels) {
   if (typeof text !== 'string' || !text) return '';
   // 照合用の文字だけ半角にし、伏せない部分は元の表記を残す。
   const plain = plainText(text);
-  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}|(?:(?:\d{1,2}|[a-z])\s*年\s*)?(?:\d{1,2}|[a-z])\s*組|(?<!\d)(\d{1,2})\s*番/gi;
+  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}|(?:\d{1,2}|[a-z])\s*年\s*(?:\d{1,2}|[a-z])\s*組|[a-z]\s*組|\d{1,2}\s*組(?=\s*\d{1,2}\s*番(?!目))|(?<!\d)(\d{1,2})\s*番(?!目)/gi;
   const spans = [];
   for (const match of plain.matchAll(pattern)) {
     const [value, number] = match;
     let replacement = '（番号）';
-    if (number) replacement = labels ? labels.get(String(Number(number))) ?? 'ある生徒' : '（番）';
+    if (number) replacement = '（番）';
     else if (value.includes('@')) replacement = '（メール）';
     else if (value.endsWith('組')) replacement = '（組）';
     else if (/^s/i.test(value)) replacement = '（ID）';
-    spans.push({ start: match.index, end: match.index + value.length, replacement });
+    spans.push({ start: match.index, end: match.index + value.length, replacement, number });
   }
   // 表示名が「組」などを含んでも、重なった範囲をまとめて伏せる。
   for (const name of names) {
@@ -53,9 +53,20 @@ function hideText(text, names, labels) {
   }
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
   let result = '', offset = 0;
-  for (const { start, end, replacement } of spans) {
-    if (start >= offset) result += text.slice(offset, start) + replacement;
-    offset = Math.max(offset, end);
+  for (let i = 0; i < spans.length; i++) {
+    const { start, end, number, replacement } = spans[i];
+    result += text.slice(offset, start);
+    offset = end;
+    while (spans[i + 1]?.start < offset) {
+      i++;
+      offset = Math.max(offset, spans[i].end);
+    }
+    // 表示名との重なりで末尾が変わる場合も、呼び名と英数字の連結を避ける。
+    if (number && labels && offset === end && !/[a-z0-9]/i.test(plain.charAt(end))) {
+      result += labels.get(String(Number(number))) ?? 'ある生徒';
+    } else {
+      result += replacement;
+    }
   }
   return result + text.slice(offset);
 }
@@ -376,7 +387,7 @@ export function toStored(result, labels, numberOf) {
   }
   function replace(value, field) {
     if (typeof value === 'string') {
-      return value.replace(/生徒[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]+/g, label => numberLabel(label) ?? 'ある生徒');
+      return value.replace(/生徒[A-Za-zＡ-Ｚａ-ｚ][A-Za-z0-9Ａ-Ｚａ-ｚ０-９]*/g, label => numberLabel(label) ?? 'ある生徒');
     }
     if (field === 'evidence') return value.map(storedKey).filter(Boolean);
     if (Array.isArray(value)) return value.map(item => replace(item));

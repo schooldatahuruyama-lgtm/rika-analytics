@@ -239,7 +239,8 @@ test('区切りの違い、組、番、既知の表示名だけを伏せる', ()
   for (const dash of '-‐‑‒–—―−ー－') assert.equal(maskText('Ｓ９９' + dash + '００１'), '（ID）');
   assert.equal(maskText('𐺭Ｓ９９–００１'), '𐺭（ID）');
   assert.equal(maskText('Ｓ９９ － ００１、０９０―１２３４―５６７８'), '（ID）、（番号）');
-  assert.equal(maskText('１年２組３番、Ａ 年 b 組、12 組、３　番'), '（組）（番）、（組）、（組）、（番）');
+  assert.equal(maskText('１年２組３番、Ａ 年 b 組、12 組、３　番'), '（組）（番）、（組）、12 組、（番）');
+  assert.equal(maskText('2組3番、１ 年 ２ 組、２組', { names: ['2組'] }), '（組）（番）、（組）、（組）');
   assert.equal(maskText('花・星[Ａ]・スーパー', { names: ['花', '星[Ａ]'] }), '花・（組）・スーパー');
 });
 
@@ -258,6 +259,45 @@ test('クラスと個人の題・振り返り、質問・履歴に同じ伏せ�
   for (const value of [data.question, data.history[0].question, data.history[0].answer]) {
     assert.equal(value, masked.replaceAll('（番）', '生徒C'));
   }
+});
+
+test('実験の数量と順番を残し、組と番号の組み合わせは伏せる', () => {
+  const question = '電池を2組用意し、3 番目の回路を調べる';
+  const classRequest = buildClassData(roster(3));
+  const ask = question => buildAskData({ classRequest, question, numberOf }).data.question;
+  assert.equal(maskText(question), question);
+  assert.equal(ask(question), question);
+  assert.equal(maskText('2組3番、3番目'), '（組）（番）、3番目');
+  assert.equal(ask('3番目、3番はどう？'), '3番目、生徒Cはどう？');
+});
+
+test('質問と履歴で番号の直後の英数字を呼び名につなげない', () => {
+  const classRequest = buildClassData(roster(27));
+  for (const suffix of ['A', 'ａ', 'Ａ', 'a', '1', '１']) {
+    const question = '1 番' + suffix + 'さんの回答';
+    const history = [{ question, answer: { answer: [{ text: question }] } }];
+    const { data, labels } = buildAskData({ classRequest, question, history, numberOf });
+    const expected = '（番）' + suffix + 'さんの回答';
+    assert.equal(data.question, expected);
+    assert.deepEqual(data.history, [{ question: expected, answer: expected }]);
+    const result = cleanResult('ask', { answer: [{ text: data.question }] }, data);
+    assert.equal(toStored(result, labels, numberOf).answer[0].text, expected);
+  }
+});
+
+test('番号と登録名が重なるときも英字の前の番号は伏せる', () => {
+  const classRequest = buildClassData(roster(27));
+  classRequest.names = ['番A', '番の'];
+  const question = '1番Aさん、1番のAさん';
+  assert.equal(buildAskData({ classRequest, question, numberOf }).data.question, '（番）さん、（番）Aさん');
+});
+
+test('保存時に生徒の人数を呼び名として伏せない', () => {
+  const { data, labels } = buildClassData(roster(3));
+  const texts = ['生徒3人が正解し、生徒12人が未回答です。', '生徒１人あたりの正答数', '生徒12名'];
+  const answer = texts.map(text => ({ text }));
+  const saved = toStored(cleanResult('ask', { answer }, data), labels, numberOf);
+  assert.deepEqual(saved.answer.map(row => row.text), texts);
 });
 
 test('27人の依頼から保存まで、切れた呼び名を別の生徒にしない', () => {
