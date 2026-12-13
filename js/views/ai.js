@@ -113,10 +113,10 @@ function box(ctx, kind, sid) {
   }
 
   function replaceResult(stored) {
+    if (!stored || page.unsaved || stored.createdAt !== page.stored?.createdAt) page.drafts.clear();
     page.stored = stored;
     page.unsaved = false;
     page.loadState = stored ? 'found' : 'empty';
-    page.drafts.clear();
   }
 
   async function load() {

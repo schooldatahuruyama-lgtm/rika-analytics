@@ -514,3 +514,26 @@ test('保存直前に読み直せなければ答えを残し、保存せずに�
   assert.ok(get('採用').disabled);
   assert.ok(get('読み直す'));
 });
+
+test('作り直す前の読み取り失敗後、同じ案を読み直したときだけ入力中のメモを残す', async () => {
+  const { root, source, draw, get } = await page();
+  const args = ['class', 'class1', 'light'];
+  await source.saveAi(...args, old);
+  await source.saveReview(...args, 'findings-0', { state: 'adopted', note: '保存済み' });
+  await draw();
+  const load = source.loadAi;
+  let calls = 0;
+  source.ai.request = async () => { calls++; return old; };
+  type(root.querySelector('input'), '編集中');
+  for (const changed of [false, true]) {
+    source.loadAi = async () => { throw new Error(); };
+    await get('作り直す').events.click();
+    assert.equal(root.querySelector('input').value, '編集中');
+    source.loadAi = load;
+    if (changed) await source.saveAi(...args, { ...old, createdAt: old.createdAt + 1 });
+    await get('読み直す').events.click();
+    assert.equal(root.querySelector('input').value, changed ? '' : '編集中');
+    assert.equal(get('採用').getAttribute('aria-pressed'), String(!changed));
+    assert.equal(calls, 0);
+  }
+});

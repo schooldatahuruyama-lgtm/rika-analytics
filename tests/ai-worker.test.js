@@ -6,7 +6,7 @@ import { analyze } from '../js/analysis.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
 import { PROBLEMS } from '../js/problem-data.js';
 import { CONCEPTS } from '../js/map-data.js';
-import { maskText, buildClassData, buildStudentData, buildAskData, toStored } from '../js/ai-logic.js';
+import { maskText, buildClassData, buildStudentData, buildAskData, cleanResult, evidenceLink, toStored } from '../js/ai-logic.js';
 import { createAiClient } from '../js/ai-client.js';
 import { LIMITS, handleAi } from '../worker/ai-worker.js';
 
@@ -424,5 +424,76 @@ test('教材・授業・項目の上限を超えても古い授業だけを外�
     assert.equal(d.reflections.at(-1).lesson, 1);
     if (d.lessons) assert.equal(d.lessons[0].index, 1);
     assert.equal((await send({ payload: { token, kind, data } })).status, 200);
+  }
+});
+
+for (const [n, prefix, stored, sent] of [
+  [3, '', '3番', '生徒A'],
+  [103, '', '103番', '生徒A'],
+  [23, '問12', '問12 23番', '問（番）'],
+  [103, '問1', '問1 103番', '問（番）'],
+  [23, '問１２', '問１２ 23番', '問（番）']
+]) {
+  test(prefix + '生徒Aを' + n + '番で保存してもAIに番号を戻さない', async () => {
+    const source = createDemoSource({ now: () => now });
+    const classRequest = buildClassData(manyLessons(1, 1));
+    const numberOf = () => n;
+    const request = buildAskData({ classRequest, question: '光', numberOf });
+    const raw = { answer: [{ ...finding, text: prefix + '生徒A目線で考える' }] };
+    const answer = toStored(cleanResult('ask', raw, request.data), request.labels, numberOf);
+    await source.saveChat('class1', 'light', { id: 'q-test', at: now, question: '光', answer });
+    const history = await source.loadChat('class1', 'light');
+    const { data } = buildAskData({ classRequest, history, question: '続き', numberOf });
+    const { status, calls } = await send({ payload: { token, kind: 'ask', data } });
+    assert.equal(status, 200);
+    const { input } = JSON.parse(calls[1].options.body);
+    assert.doesNotMatch(input, /[0-9０-９]\s*番/);
+    assert.equal(JSON.parse(input).history[0].answer, sent + '目線で考える');
+    assert.equal(answer.answer[0].text, stored + '目線で考える');
+  });
+}
+
+test('古い履歴の4けた以上の番号は全角・空白も含めて丸ごと伏せる', async () => {
+  const source = createDemoSource({ now: () => now });
+  const classRequest = buildClassData(manyLessons(1, 1));
+  const answer = { answer: [{ ...finding, text: '問1223番目線' }] };
+  await source.saveChat('class1', 'light', { id: 'q-test', at: now, question: '００ ２　３ 番、12345番', answer });
+  const history = await source.loadChat('class1', 'light');
+  const { data } = buildAskData({ classRequest, history, question: '続き', numberOf: () => 23 });
+  const { status, calls } = await send({ payload: { token, kind: 'ask', data } });
+  assert.equal(status, 200);
+  const { input } = JSON.parse(calls[1].options.body);
+  assert.doesNotMatch(input, /[0-9０-９]\s*番/);
+  assert.deepEqual(JSON.parse(input).history, [{ question: '（番）、（番）', answer: '問（番）目線' }]);
+});
+
+test('授業1001件でも最新の振り返りを3種類とも送って根拠にできる', async () => {
+  const args = manyLessons(1001, 1, '題'.repeat(LIMITS.materialMax + 1));
+  const classRequest = buildClassData(args);
+  const student = buildStudentData({ ...args, sid: 's1' });
+  const ask = buildAskData({ classRequest, question: '光' });
+  for (const [kind, { data }] of [['class', classRequest], ['student', student], ['ask', ask]]) {
+    const { key, lesson } = (data.context ?? data).reflections[0];
+    assert.equal(lesson, 1000);
+    assert.match(key, /:1000$/);
+    const field = kind === 'ask' ? 'answer' : 'findings';
+    const raw = { ...results[kind], [field]: [{ ...finding, kind: 'fact', evidence: [key] }] };
+    assert.deepEqual(cleanResult(kind, raw, data)[field][0], raw[field][0]);
+    assert.match(evidenceLink(key).label, /授業1001）/);
+    assert.equal((await send({ payload: { token, kind, data } })).status, 200, kind);
+  }
+});
+
+test('授業番号は鍵・振り返り・授業の一覧で9999まで受け付ける', async () => {
+  const { data } = buildClassData(manyLessons(1, 1));
+  data.lessons[0].index = data.reflections[0].lesson = 9999;
+  data.reflections[0].key = 'r:生徒A:9999';
+  assert.equal((await send({ payload: { token, kind: 'class', data } })).status, 200);
+  for (const [row, field, value] of [[data.lessons[0], 'index', 10000],
+    [data.reflections[0], 'lesson', 10000], [data.reflections[0], 'key', 'r:生徒A:10000']]) {
+    const before = row[field];
+    row[field] = value;
+    await fails({ payload: { token, kind: 'class', data } }, 400, 'bad');
+    row[field] = before;
   }
 });

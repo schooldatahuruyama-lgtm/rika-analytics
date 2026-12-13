@@ -42,7 +42,8 @@ const text = max => field(v => typeof v === 'string' && v.length <= max);
 const key = pattern => field(v => typeof v === 'string' && pattern.test(v));
 const conceptKey = key(/^c:[a-z0-9_-]{1,40}\/[a-z0-9_-]{1,60}$/i);
 const problemKey = key(/^p:[A-Za-z0-9_.-]{1,80}$/);
-const reflectionKey = key(/^r:(生徒[A-Z]{1,2}|この生徒):[0-9]{1,3}$/);
+const reflectionKey = key(/^r:(生徒[A-Z]{1,2}|この生徒):[0-9]{1,4}$/);
+const lessonIndex = field(v => Number.isInteger(v) && /^\d{1,4}$/.test(v));
 const weekKey = key(/^w:[0-9]{1,3}$/);
 const date = field(v => typeof v === 'string' && (v === '' || /^\d{4}-\d\d-\d\d$/.test(v)));
 const count = field(v => Number.isSafeInteger(v) && v >= 0);
@@ -56,7 +57,7 @@ const stage = field(v => stages.includes(v));
 const counts = record(Object.fromEntries(stages.map(name => [name, count])));
 const problem = { key: problemKey, concept: conceptKey, text: title };
 const sentence = text(LIMITS.textMax);
-const reflection = { key: reflectionKey, lesson: count, level: nullable, learned: sentence, question: sentence, memo: sentence };
+const reflection = { key: reflectionKey, lesson: lessonIndex, level: nullable, learned: sentence, question: sentence, memo: sentence };
 const student = field(v => typeof v === 'string' && /^(生徒[A-Z]{1,2}|この生徒)$/.test(v));
 
 function reflections(individual) {
@@ -82,7 +83,7 @@ const classData = record({
   problems: list(LIMITS.problemsMax, record({ ...problem, n: count, rate: number })),
   prereqs: list(LIMITS.conceptsMax, record({ key: conceptKey, title, unitTitle: title, counts })),
   weeks: list(LIMITS.weeksMax, record({ key: weekKey, end: date, avg: nullable })),
-  lessons: list(LIMITS.lessonsMax, record({ index: count, date, title })),
+  lessons: list(LIMITS.lessonsMax, record({ index: lessonIndex, date, title })),
   reflections: reflections(false), truncated: boolean
 });
 

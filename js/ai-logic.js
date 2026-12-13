@@ -45,9 +45,11 @@ function hideText(text, names, labels, history = false) {
   }
   // 保存時に付けた番号は「目」の前でも残さない。全角の数字は照合用に半角になっている。
   if (history) {
-    for (const match of plain.matchAll(/(?<!\d)(\d(?:\s*\d){0,2})\s*番/g)) {
+    for (const match of plain.matchAll(/(\d(?:\s*\d)*)\s*番/g)) {
+      // 問題番号などがつながった古い履歴は、末尾から出席番号を推測しない。
+      const digits = match[1].replace(/\s/g, '');
       spans.push({ start: match.index, end: match.index + match[0].length,
-        replacement: '（番）', number: match[1].replace(/\s/g, '') });
+        replacement: '（番）', number: /^\d{1,3}$/.test(digits) ? digits : null });
     }
   }
   // 表示名が「組」などを含んでも、重なった範囲をまとめて伏せる。
@@ -410,7 +412,11 @@ export function toStored(result, labels, numberOf) {
   }
   function replace(value, field) {
     if (typeof value === 'string') {
-      return value.replace(/生徒[A-Za-zＡ-Ｚａ-ｚ][A-Za-z0-9Ａ-Ｚａ-ｚ０-９]*/g, label => numberLabel(label) ?? 'ある生徒');
+      return value.replace(/生徒[A-Za-zＡ-Ｚａ-ｚ][A-Za-z0-9Ａ-Ｚａ-ｚ０-９]*/g, (label, offset) => {
+        const number = numberLabel(label);
+        if (!number) return 'ある生徒';
+        return /[0-9０-９]/.test(value.charAt(offset - 1)) ? ' ' + number : number;
+      });
     }
     if (field === 'evidence') return value.map(storedKey).filter(Boolean);
     if (Array.isArray(value)) return value.map(item => replace(item));
