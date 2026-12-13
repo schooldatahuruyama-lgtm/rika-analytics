@@ -64,7 +64,7 @@ ClassData   = { unit: { title, grade }, concepts: [{ key:'c:<項目の鍵>', tit
                 lessons: [{ index, date:'YYYY-MM-DD', title }],
                 reflections: [{ key:'r:<呼び名>:<授業の番号>', student:'生徒A', lesson:<番号>, level|null, learned, question, memo }],
                 truncated: boolean }
-StudentData = { unit: { title, grade }, concepts: [{ key, title, stage, score|null, count, firstTryCount, firstTryCorrect, retryCount, retryCorrect, retained }],
+StudentData = { truncated?: boolean, unit: { title, grade }, concepts: [{ key, title, stage, score|null, count, firstTryCount, firstTryCorrect, retryCount, retryCorrect, retained }],
                 wrongProblems: [{ key:'p:…', concept:'c:…', text }], trace: [{ key:'c:…', title, unitTitle, stage, targets:[title…] }],
                 weeks: [{ key, end, score|null }], selfEval: { avg|null, gap|null },
                 reflections: [{ key:'r:この生徒:<番号>', lesson, date, title, level|null, learned, question, memo }] }
