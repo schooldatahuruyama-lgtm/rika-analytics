@@ -311,3 +311,22 @@ test('一覧の読みこみ中に取り置きを消しても、続く組の読�
   assert.deepEqual(remembered, []);
   assert.ok(store.state.notices.includes('この端末に取り置いた記録を消しました。'));
 });
+
+test('先生の確認前の世代と生の鍵を整理に渡し、世代は一覧に列挙しない', async () => {
+  const pending = Promise.withResolvers();
+  const { repo, cache, calls } = setup({
+    'teacherList/teacher': pending.promise, classes: { a: { year: 2026 }, b: null }
+  });
+  const before = await cache.generation();
+  let args;
+  cache.pruneClasses = (...values) => { args = values; };
+  const loading = repo.loadIndex();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[0][0], 'teacherList/teacher');
+  await cache.clear();
+  pending.resolve(true);
+  const index = await loading;
+  assert.deepEqual(args, [['a', 'b'], before]);
+  assert.equal(index.generation, before);
+  assert.ok(!Object.keys(index).includes('generation'));
+});

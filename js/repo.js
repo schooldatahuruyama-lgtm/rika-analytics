@@ -76,6 +76,7 @@ export function createRepo({ net, cache, auth, now }) {
   async function loadIndex() {
     const uid = auth.uid();
     if (!uid) throw new SourceError('signed-out');
+    const generation = await cache.generation() ?? null;
     if (await net.get('teacherList/' + uid) !== true) throw new SourceError('not-teacher');
 
     const [classes, units, classUnit] = await required([
@@ -97,10 +98,14 @@ export function createRepo({ net, cache, auth, now }) {
       cloudMap: { links: table(map.links), removed: table(map.removed), unitOf: table(map.unitOf) },
       mapWritable
     };
-    try {
-      await cache.pruneClasses(Object.keys(index.classes));
-    } catch {
-      // 取り置きを整理できなくても一覧は使える
+    Object.defineProperty(index, 'generation', { value: generation });
+    // table は配列や null を空にする。表示できない組も鍵があれば残す。
+    if (generation != null && Object.keys(index.classes).length) {
+      try {
+        await cache.pruneClasses(Object.keys(classes), generation);
+      } catch {
+        // 取り置きを整理できなくても一覧は使える
+      }
     }
     return index;
   }
@@ -148,8 +153,8 @@ export function createRepo({ net, cache, auth, now }) {
     return reused ? { log, reused } : { log, problem: failure };
   }
 
-  async function loadClass(classId, { saveLocal = true } = {}) {
-    const [generation, seq] = await Promise.all([cache.generation(), cache.beginLoad(classId)]);
+  async function loadClass(classId, { saveLocal = true, generation: started = cache.generation() } = {}) {
+    const [generation, seq] = await Promise.all([started, cache.beginLoad(classId)]);
     const load = saveLocal && generation != null && seq != null ? { classId, seq } : null;
     const [roster, lessons, records] = await required([
       net.get('members/' + classId), net.get('lessons/' + classId), net.get('records/' + classId)

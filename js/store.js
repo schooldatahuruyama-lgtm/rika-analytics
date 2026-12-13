@@ -105,7 +105,10 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
         reading.notice = await eraseLocal();
         if (active !== reading) return skipped;
       }
-      if (refreshIndex) index = await source.loadIndex();
+      if (refreshIndex) {
+        index = await source.loadIndex();
+        reading.generation = index.generation;
+      }
       if (active !== reading) return skipped;
       readingIndex = false;
       const years = [...new Set(Object.values(index.classes).map(c => Number(c.year)))].sort((a, b) => b - a);
@@ -113,7 +116,9 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
       const classes = classesOfYear(index, year);
       if (!classes.length) throw new Error('no-classes');
       const classId = classes.find(([id]) => id === classWanted)?.[0] ?? classes[0][0];
-      const classData = await source.loadClass(classId, { saveLocal: reading.saveLocal });
+      const classData = await source.loadClass(classId, {
+        saveLocal: reading.saveLocal, generation: reading.generation
+      });
       if (active !== reading) return skipped;
       if (!pending) {
         const unitId = pendingUnit ?? (classId === state.classId ? state.unitId : initialUnit(index, classId, classData, config));

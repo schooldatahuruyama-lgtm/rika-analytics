@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCache } from '../js/cache.js';
 import { createRepo } from '../js/repo.js';
+import { createStore } from '../js/store.js';
 import { CONFIG } from '../js/config.js';
 
 test('IndexedDB が無い・開けないときは取り置かない', async () => {
@@ -219,4 +220,72 @@ test('一覧から消えた組の名簿と、残る組にいない生徒の取�
   assert.deepEqual(stores.get('classes').get('b'), ['y']);
   assert.deepEqual(await cache.getChunks('x'), {});
   assert.deepEqual(await cache.getChunks('y'), { old: 'y' });
+});
+
+for (const classes of [null, {}, [], { a: { year: '2026' } },
+  { a: { year: 2026 }, b: { year: '2026' } }, { b: { year: 2026 } }]) {
+  test('一覧が空・不正か、鍵が残る組の名簿と取り置きを守る ' + JSON.stringify(classes), async () => {
+    const { cache, stores } = setup();
+    await cache.rememberClass('b', ['y']);
+    await cache.putChunks('y', { old: 'Y' });
+    const net = { get: path => path === 'classes' ? classes : true };
+    await createRepo({ cache, net, auth: { uid: () => 'teacher' } }).loadIndex();
+    assert.deepEqual(stores.get('classes').get('b'), ['y']);
+    assert.deepEqual(await cache.getChunks('y'), { old: 'Y' });
+  });
+}
+
+function teacherStore(cache, uid, get) {
+  const data = {
+    'teacherList/a': true, 'teacherList/b': true, classes: { b: { year: 2026 } },
+    'members/b': { s: 1 }, 'students/s': { uid: 'y' },
+    'rika/log/y': { first: true }, 'rika/log/y/first': 'Y'
+  };
+  const net = { get: path => get?.(path) ?? data[path] ?? null };
+  const source = createRepo({ cache, net, auth: { uid }, now: Date.now });
+  return createStore({ source, analyze: () => ({}), now: Date.now });
+}
+
+test('先生 A の一覧が遅れて届いても先生 B の名簿と取り置きを消さない', async () => {
+  const { cache, stores } = setup();
+  const started = Promise.withResolvers(), late = Promise.withResolvers();
+  let uid = 'a';
+  const store = teacherStore(cache, () => uid, path => {
+    if (uid !== 'a') return;
+    if (path === 'classes') return { a: { year: 2026 } };
+    if (path === 'analytics/map') { started.resolve(); return late.promise; }
+  });
+  const loading = store.refresh();
+  await started.promise;
+  uid = 'b';
+  await store.refresh();
+  assert.deepEqual(await cache.getChunks('y'), { first: 'Y' });
+  late.resolve(null);
+  await loading;
+  assert.equal(store.state.classId, 'b');
+  assert.deepEqual(stores.get('classes').get('b'), ['y']);
+  assert.deepEqual(await cache.getChunks('y'), { first: 'Y' });
+});
+
+test('別タブで一覧を読みこみ中に消した取り置きは次の更新まで戻らない', async () => {
+  const { cache, stores, indexedDB } = setup();
+  const started = Promise.withResolvers(), late = Promise.withResolvers();
+  const a = teacherStore(cache, () => 'b');
+  const b = teacherStore(createCache({ indexedDB }), () => 'b', path => {
+    if (path === 'classes') { started.resolve(); return late.promise; }
+  });
+  await a.refresh();
+  assert.equal(stores.get('chunks').size, 1);
+  const loading = b.refresh();
+  await started.promise;
+  await a.clearLocal();
+  assert.equal(stores.get('chunks').size, 0);
+  late.resolve({ b: { year: 2026 } });
+  await loading;
+  assert.equal(b.state.status, 'ready');
+  assert.equal(stores.get('chunks').size, 0);
+  assert.equal(stores.get('classes').size, 0);
+  await b.refresh();
+  assert.deepEqual(stores.get('classes').get('b'), ['y']);
+  assert.deepEqual(await cache.getChunks('y'), { first: 'Y' });
 });

@@ -295,3 +295,20 @@ test('取り置きの消去結果を知らせ、練習では消去しない', as
   assert.ok(state.notices.includes('練習モードでは、端末に記録を取り置いていません。'));
   assert.equal(calls, 2);
 });
+
+test('一覧の世代は更新中に選んだ組まで引きつぎ、その後の切り替えには使わない', async () => {
+  const { store, source } = setup();
+  const index = await source.loadIndex();
+  Object.defineProperty(index, 'generation', { value: 0 });
+  const generations = [];
+  const loadClass = source.loadClass;
+  source.loadClass = (id, options) => {
+    generations.push(options.generation);
+    return loadClass(id);
+  };
+  const loading = store.refresh();
+  store.selectClass('b');
+  await loading;
+  await store.selectClass('a');
+  assert.deepEqual(generations, [0, 0, undefined]);
+});

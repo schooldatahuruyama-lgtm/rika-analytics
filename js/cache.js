@@ -131,15 +131,14 @@ export function createCache({ indexedDB, config = CONFIG }) {
     };
   }
 
-  function pruneClasses(ids) {
-    return run('readwrite', tx => {
-      const classes = tx.objectStore('classes');
-      const chunks = tx.objectStore(storeName);
+  function pruneClasses(ids, started) {
+    if (started == null) return;
+    return save(started, undefined, (chunks, classes) => {
       deleteExcept(classes, new Set(ids), () => {
         const all = classes.getAll();
         all.onsuccess = () => deleteExcept(chunks, new Set(all.result.flat()));
       });
-    }, ['classes', storeName]);
+    });
   }
 
   function clear() {
