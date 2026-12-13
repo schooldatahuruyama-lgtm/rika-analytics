@@ -2,7 +2,7 @@ export function parseRoute(hash) {
   const home = { name: 'home', params: {} };
   if (!hash.startsWith('#/')) return home;
   const [name, ...parts] = hash.slice(2).split('/');
-  if (!parts.length && (name === 'growth' || name === 'map')) return { name, params: {} };
+  if (!parts.length && (name === 'growth' || name === 'ai' || name === 'map')) return { name, params: {} };
   if (parts.includes('')) return home;
   try {
     const [first, second] = parts.map(decodeURIComponent);
@@ -19,5 +19,5 @@ export function routeHash(name, params = {}) {
   if (name === 'concept' || (name === 'map' && params.unitId && params.conceptId)) {
     return '#/' + name + '/' + [params.unitId, params.conceptId].map(encodeURIComponent).join('/');
   }
-  return name === 'map' || name === 'growth' ? '#/' + name : '#/';
+  return name === 'map' || name === 'growth' || name === 'ai' ? '#/' + name : '#/';
 }

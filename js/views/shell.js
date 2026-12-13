@@ -34,7 +34,7 @@ export function render(root, ctx) {
     root.replaceChildren(
       el('header', {}, el('div', { class: 'wrap' },
         el('div', { class: 'toolbar' }, el('h1', {}, '理科学習分析'), ready && controls(store)),
-        ready && el('nav', {}, [['home', 'ホーム'], ['growth', '成長と定着'], ['map', '学習内容マップ']]
+        ready && el('nav', {}, [['home', 'ホーム'], ['growth', '成長と定着'], ['map', '学習内容マップ'], ['ai', 'AI の案']]
           .map(([name, label]) => el('a', { href: routeHash(name) }, label))))),
       el('div', { class: 'wrap' },
         source.demo && el('div', { class: 'demo' }, 'これは練習モードです。架空のデータを出しています'),

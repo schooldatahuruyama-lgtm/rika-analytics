@@ -14,6 +14,7 @@ import * as student from './views/student.js';
 import * as concept from './views/concept.js';
 import * as growth from './views/growth.js';
 import * as map from './views/map.js';
+import * as ai from './views/ai.js';
 
 const now = Date.now;
 async function createSource() {
@@ -30,7 +31,7 @@ async function createSource() {
 const source = await createSource();
 const store = createStore({ source, analyze, config: CONFIG, now, setInterval, clearInterval });
 const root = document.getElementById('app');
-const views = { home, student, concept, growth, map };
+const views = { home, student, concept, growth, map, ai };
 let previous;
 
 function draw() {
@@ -41,6 +42,7 @@ function draw() {
   const sameHash = previous?.hash === location.hash;
   const samePage = sameHash && previous.status === status
     && previous.classId === classId && previous.unitId === unitId;
+  if (!samePage) document.body?.querySelector('.ai-preview')?.close();
   const focusKey = document.activeElement?.dataset.focusKey;
   const top = window.scrollY;
   const openKeys = new Set();
