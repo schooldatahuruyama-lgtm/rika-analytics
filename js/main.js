@@ -24,7 +24,7 @@ async function createSource() {
   const auth = createAuth({ storage: localStorage, fetch, now });
   const net = createNet({ fetch, auth });
   const cache = createCache({ indexedDB });
-  return createRepo({ net, cache, auth, now });
+  return createRepo({ net, cache, auth, now, fetch });
 }
 
 const source = await createSource();

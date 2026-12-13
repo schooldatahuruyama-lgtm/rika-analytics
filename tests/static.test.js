@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { AI } from '../js/ai-config.js';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 
@@ -14,7 +15,7 @@ const scripts = files('js/');
 const app = ['index.html', ...scripts];
 const sources = new Map([...app, ...files('css/')].map(path =>
   [path, readFileSync(new URL(path, root), 'utf8')]));
-const settings = ['js/firebase-config.js', 'js/config.js'];
+const settings = ['js/firebase-config.js', 'js/config.js', 'js/ai-config.js'];
 const hosts = ['jyugyolog-default-rtdb.firebaseio.com', 'securetoken.googleapis.com', 'schooldatahuruyama-lgtm.github.io'];
 const namespaces = ['http://www.w3.org/2000/svg', 'http://www.w3.org/1999/xhtml'];
 const addresses = /https?:\/\/[^\s"'`<>)]*/gi;
@@ -31,6 +32,7 @@ test('設定以外に外の住所を書かない（名前空間だけは除く�
 test('設定の通信先と授業ログのリンクは許可した host だけ', () => {
   for (const path of settings) {
     for (const [url] of sources.get(path).matchAll(addresses)) {
+      if (path === 'js/ai-config.js') { assert.equal(url, AI.url); continue; }
       const { host } = new URL(url);
       assert.ok(hosts.includes(host), path + ': ' + host);
     }
@@ -85,4 +87,13 @@ test('index.html は外のスクリプト・リンク・画像・フォントを
     if (!ref.startsWith('data:')) assert.equal(new URL(ref, base).origin, base.origin, ref);
   }
   assert.doesNotMatch(html, /(?:@import\s+(?:url\(\s*)?|url\(\s*)["']?(?:https?:)?\/\/|\bsrcset\s*=\s*["'][^"']*\/\//i);
+});
+
+test('中つぎの住所は空か Workers のみで、AI の鍵を置かない', () => {
+  assert.ok(AI.url === '' || /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(AI.url));
+  const key = /\bsk-[a-zA-Z0-9_-]{16,}/;
+  for (const path of scripts) {
+    assert.ok(!/api\.openai\.com/i.test(sources.get(path)) && !key.test(sources.get(path)), path);
+  }
+  assert.ok(!key.test(readFileSync(new URL('worker/ai-worker.js', root), 'utf8')));
 });

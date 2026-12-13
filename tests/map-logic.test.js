@@ -234,3 +234,29 @@ test('linksOf と traceBack は継承した名前も項目の鍵として比較�
   assert.deepEqual(linksOf(links, 'constructor').prereq, ['__proto__']);
   assert.deepEqual(traceBack(links, 'constructor', 3), [{ key: '__proto__', depth: 1 }]);
 });
+
+test('AI の規則は先生だけに許し、案・判断・質問の形を確かめる', () => {
+  const doc = readFileSync(new URL('../docs/setup/rules.md', import.meta.url), 'utf8');
+  const { analytics } = JSON.parse(doc.split('```json')[1].split('```')[0]);
+  for (const permission of ['.read', '.write']) {
+    assert.equal(analytics[permission], "auth != null && root.child('teacherList').child(auth.uid).val() === true");
+  }
+  const { ai } = analytics;
+  for (const unit of [ai.class.$classId.$unitId, ai.student.$sid.$unitId]) {
+    assert.match(unit.createdAt['.validate'], /isNumber/);
+    assert.match(unit.model['.validate'], /length <= 100/);
+    assert.match(unit.result['.validate'], /length <= 60000/);
+    const review = unit.review.$key;
+    assert.ok(review['.validate'].includes('/^[a-z]{1,20}-[0-9]{1,2}$/'));
+    assert.match(review.state['.validate'], /adopted.*rejected/);
+    assert.match(review.note['.validate'], /length <= 200/);
+    assert.equal(review.$other['.validate'], false);
+    assert.equal(unit.$other['.validate'], false);
+  }
+  const chat = ai.chat.$classId.$unitId.$id;
+  assert.ok(chat['.validate'].includes('/^q-[a-z0-9]{1,40}$/'));
+  assert.match(chat.at['.validate'], /isNumber/);
+  assert.match(chat.question['.validate'], /length <= 500/);
+  assert.match(chat.answer['.validate'], /length <= 60000/);
+  assert.equal(chat.$other['.validate'], false);
+});
