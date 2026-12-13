@@ -1,0 +1,205 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CONFIG } from '../js/config.js';
+import { analyze } from '../js/analysis.js';
+import { createDemoSource } from '../js/demo/demo-source.js';
+import {
+  maskText, studentLabels, buildClassData, buildStudentData, buildAskData,
+  evidenceKeys, cleanResult, toStored, evidenceLink
+} from '../js/ai-logic.js';
+
+const now = 1796950800000;
+const demo = createDemoSource({ now: () => now });
+const index = await demo.loadIndex();
+const random = () => 0.99;
+const numberOf = sid => Number(sid.split('-')[1]);
+const limits = overrides => ({ ...CONFIG, ai: { ...CONFIG.ai, ...overrides } });
+function input(classData) {
+  const analysis = analyze({ classData, index, unitId: 'light', now });
+  return { analysis, classData, index, random };
+}
+
+test('全角・半角の ID、メール、区切りのある番号を伏せる', () => {
+  for (const v of [null, '', 1, {}]) assert.equal(maskText(v), '');
+  assert.equal(maskText('s99-001 Ｓ９９－００２ S99-003'), '（ID） （ID） （ID）');
+  assert.equal(maskText('例 a+b@example.test ａｂ＠ｅｘ．ｊｐ'), '例 （メール） （メール）');
+  assert.equal(maskText('０１２ー３４５６　７８９ です'), '（番号） です');
+  assert.equal(maskText('012-345 6789、123456789'), '（番号）、123456789');
+});
+
+test('60 人に重ならない呼び名を付け、元の順を変えない', () => {
+  const ids = Array.from({ length: 60 }, (_, i) => String(i));
+  const { bySid, byLabel } = studentLabels(ids, random);
+  assert.equal(new Set(Object.values(bySid)).size, 60);
+  assert.equal(bySid[26], '生徒AA');
+  assert.equal(bySid[27], '生徒AB');
+  for (const sid of ids) assert.equal(byLabel[bySid[sid]], sid);
+  assert.notDeepEqual(studentLabels(ids, () => 0).bySid, bySid);
+  assert.equal(ids[0], '0');
+});
+
+test('クラスの数だけを取り出し、未測定を分け、正答率の低い順に20問を残す', async () => {
+  const args = input(await demo.loadClass('class1'));
+  const { data } = buildClassData(args);
+  assert.doesNotMatch(JSON.stringify(data), /1年1組|class1|\d+番|s99-|demo-uid|"sid"|"number"/);
+  assert.equal(data.concepts[0].counts.unmeasured, 2);
+  assert.equal(data.concepts[0].counts.none, 6);
+  const rates = Object.values(args.analysis.problems).flat().map(p => p.rate).sort((a, b) => a - b);
+  assert.deepEqual(data.problems.map(p => p.rate), rates.slice(0, 20));
+  assert.match(data.weeks[0].end, /^\d{4}-\d\d-\d\d$/);
+  assert.equal(evidenceLink(data.concepts[0].key).type, 'concept');
+  assert.ok(evidenceLink(data.problems[0].key).route);
+});
+
+test('空の名簿、測定なし、振り返りだけ、測定だけ', async () => {
+  assert.equal(buildClassData(input({})), null);
+  const d = { members: { a: 1 } };
+  assert.equal(buildClassData(input(d)), null);
+  assert.equal(buildStudentData({ ...input(d), sid: 'a' }), null);
+  d.lessons = { l: { date: '2026-01-01', unitId: 'light' } };
+  d.records = { l: { a: { level: 2 } } };
+  assert.ok(buildClassData(input(d)));
+  assert.ok(buildStudentData({ ...input(d), sid: 'a' }));
+  assert.ok(buildClassData(input({ ...await demo.loadClass('class1'), records: {} })));
+});
+
+function reflections() {
+  return input({
+    members: { a: 1, b: 2 },
+    lessons: {
+      later: { date: '2026-01-03', unitId: 'light', title: 'S99-111' },
+      other: { date: '2026-01-02', unitId: 'tools' },
+      first: { date: '2026-01-01', unitId: 'light' }
+    },
+    records: {
+      first: { a: { learned: '古い' } }, other: { b: { memo: '別' } },
+      later: { b: { learned: 'Ｓ９９－１１１', memo: 'a@example.test', question: '0123456789' } }
+    }
+  });
+}
+
+test('授業を日付順に番号づけ、伏せてから新しい振り返りを優先する', () => {
+  const args = reflections();
+  const { data, info } = buildClassData({ ...args, config: limits({ reflectionsMaxStudents: 1 }) });
+  assert.equal(data.lessons.length, 2);
+  assert.equal(data.lessons[1].title, '（ID）');
+  assert.equal(data.reflections.length, 1);
+  assert.deepEqual(data.reflections[0], {
+    key: 'r:生徒B:1', lesson: 1, student: '生徒B', level: null,
+    learned: '（ID）', memo: '（メール）', question: '（番号）'
+  });
+  assert.equal(info.students, 1);
+  assert.equal(info.truncated, true);
+  assert.equal(data.truncated, true);
+  const small = buildClassData({ ...args, config: limits({ reflectionsMaxChars: 5 }) });
+  assert.ok(small.info.chars <= 5);
+  assert.equal(small.data.reflections[0].lesson, 1);
+  assert.equal(small.data.truncated, true);
+});
+
+test('UTF-8 の大きさで古い振り返りから減らす', () => {
+  const args = reflections();
+  const maxBodyBytes = Buffer.byteLength(JSON.stringify(buildClassData(args).data)) - 1;
+  const { data } = buildClassData({ ...args, config: limits({ maxBodyBytes }) });
+  assert.ok(Buffer.byteLength(JSON.stringify(data)) <= maxBodyBytes);
+  assert.deepEqual(data.reflections.map(r => r.lesson), [1]);
+  assert.equal(data.truncated, true);
+});
+
+test('個人には本人の点と誤答だけを入れ、クラス平均との差や ID を送らない', async () => {
+  const args = input(await demo.loadClass('class1'));
+  const sid = 's99-010';
+  const { data } = buildStudentData({ ...args, sid });
+  assert.doesNotMatch(JSON.stringify(data), /s99-|demo-uid|生徒A|class1/);
+  assert.equal(data.concepts[0].count, args.analysis.cells[sid]['light/straight'].evidence.count);
+  assert.ok(data.wrongProblems.length > 0 && data.wrongProblems.length <= 10);
+  assert.deepEqual(Object.keys(data.weeks[0]).sort(), ['end', 'key', 'score']);
+  assert.match(data.reflections[0].key, /^r:この生徒:/);
+});
+
+test('根拠と文を整え、余分な欄と継承した欄を読まない', () => {
+  const data = { context: buildClassData(reflections()).data };
+  const key = data.context.concepts[0].key;
+  assert.ok(evidenceKeys(data).has(key));
+  const row = { kind: 'fact', text: '<script>', evidence: ['c:ない'], extra: true };
+  const raw = { answer: [null, {}, Object.create(row), row, { ...row, evidence: [key] },
+    ...Array(10).fill({ kind: '別', text: '長'.repeat(700) })], extra: true };
+  const result = cleanResult('ask', raw, data);
+  assert.deepEqual(Object.keys(result), ['answer']);
+  assert.deepEqual(result.answer[0], { kind: 'guess', text: '<script>', evidence: [] });
+  assert.equal(result.answer[1].kind, 'fact');
+  assert.equal(result.answer[2].text.length, 600);
+  assert.equal(result.answer.length, 6);
+  for (const bad of [null, 1, {}, Object.create(raw), { answer: {} }]) {
+    assert.equal(cleanResult('ask', bad, data), null);
+  }
+});
+
+test('クラスと個人の問題の鍵は送った項目だけ', () => {
+  const data = buildClassData(reflections()).data;
+  const question = { question: 'なぜ', answer: '光', conceptKey: 'c:ない' };
+  const raw = { findings: [], nextLesson: [], reviewQuestions: [question], improvements: [] };
+  assert.equal(cleanResult('class', raw, data).reviewQuestions[0].conceptKey, '');
+  const tasks = [{ ...question, conceptKey: data.concepts[0].key }];
+  const student = { tasks, findings: [], talk: [{ text: ' ' }], feedback: { text: 'よい' } };
+  assert.deepEqual(cleanResult('student', student, data), { ...student, talk: [] });
+});
+
+test('保存は長い呼び名も根拠も番号に戻し、知らない呼び名を伏せる', () => {
+  const labels = { byLabel: { 生徒A: 's99-003', 生徒AA: 's99-004' } };
+  const result = { answer: [{ text: '生徒Aと生徒AAと生徒Z', evidence: ['r:生徒A:2'] }] };
+  assert.deepEqual(toStored(result, labels, numberOf).answer[0],
+    { text: '3番と4番とある生徒', evidence: ['r:3番:2'] });
+  assert.equal(toStored(result), result);
+});
+
+test('質問と新しい履歴は今回の呼び名で伏せ、保存した答えを文にまとめる', async () => {
+  const classRequest = buildClassData(input(await demo.loadClass('class1')));
+  const answer = JSON.stringify({ answer: [{ text: '3番' }, { text: '99番' }] });
+  const history = Array.from({ length: 8 }, (_, at) => ({ at, question: at + '：3番', answer }));
+  assert.equal(buildAskData({ classRequest, question: '  ', history, numberOf }), null);
+  const { data } = buildAskData({ classRequest, question: 's99-001' + '問'.repeat(600), history, numberOf });
+  assert.equal(data.question.length, 500);
+  assert.match(data.question, /^（ID）/);
+  assert.equal(data.history.length, 6);
+  assert.equal(data.history[0].question, '7：生徒C');
+  assert.match(data.history[0].answer, /生徒C\s*ある生徒/);
+});
+
+test('教材と授業の題も伏せてから文字数を切る', async () => {
+  const d = await demo.loadClass('class1');
+  const title = 'Ｓ９９－００１' + '題'.repeat(CONFIG.ai.textMax);
+  d.lessons.lesson0.title = title;
+  const args = input(d);
+  args.analysis.unit.title = title;
+  args.analysis.concepts[0].title = title;
+  for (const p of Object.values(args.analysis.problems).flat()) p.text = title;
+  const { data } = buildClassData(args);
+  for (const text of [data.unit.title, data.concepts[0].title, data.lessons[0].title, data.problems[0].text]) {
+    assert.match(text, /^（ID）/);
+    assert.equal(text.length, CONFIG.ai.textMax);
+  }
+});
+
+test('質問の分を含めて容量を調整しても元の依頼は変わらない', () => {
+  const classRequest = buildClassData(reflections());
+  const { data } = classRequest;
+  const size = Buffer.byteLength(JSON.stringify(data));
+  data.reflections.at(-1).memo += 'a'.repeat(CONFIG.ai.maxBodyBytes - size);
+  const request = buildAskData({ classRequest, question: 'なぜ', numberOf: () => 1 });
+  assert.equal(data.reflections.length, 2);
+  assert.equal(data.truncated, false);
+  assert.equal(request.data.context.truncated, true);
+  assert.deepEqual(request.data.context.reflections.map(r => r.lesson), [1]);
+  assert.ok(Buffer.byteLength(JSON.stringify(request.data)) <= CONFIG.ai.maxBodyBytes);
+});
+
+test('結果の配列の継承した要素や壊れた欄で落ちない', () => {
+  const data = { concepts: [{ key: 'c:光' }] };
+  const refs = new Array(1);
+  Object.setPrototypeOf(refs, ['c:光']);
+  const answer = [{ text: '光', kind: 'fact', evidence: refs }];
+  assert.deepEqual(cleanResult('ask', { answer }, data).answer[0].evidence, []);
+  const raw = { get answer() { throw new Error('読めない'); } };
+  assert.equal(cleanResult('ask', raw, data), null);
+});
