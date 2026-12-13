@@ -4,7 +4,7 @@ import { buildDemoFileText } from '../tools/dummy/make-demo.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from '../js/analysis.js';
-import { STAGES } from '../js/config.js';
+import { CONFIG, STAGES } from '../js/config.js';
 import { PROBLEMS } from '../js/problem-data.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
 import { DEMO } from '../js/demo/demo-data.js';
@@ -116,7 +116,7 @@ test('各組に確認・復習と不正解後の類題があり、正答率に�
 
 test('練習の AI は送信せず、3 種類とも渡した根拠だけを使う', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error(); });
-  const source = createDemoSource({ now });
+  const source = createDemoSource({ now, demoDelayMs: 0 });
   assert.equal(source.ai.configured, true);
   const index = await source.loadIndex();
   const [id, unitId] = Object.entries(index.classUnit)[0];
@@ -154,4 +154,46 @@ test('練習の案・判断・質問は作り直した source に残らない', 
   const next = createDemoSource({ now });
   assert.equal(await next.loadAi(...args), null);
   assert.deepEqual(await next.loadChat('c', 'u'), []);
+});
+
+test('練習の見本は設定の時間だけ待つ。テストでは待たずに返せる', async t => {
+  let finish, delay;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms) => { finish = fn; delay = ms; });
+  const pending = createDemoSource({ now }).ai.request('class', {});
+  assert.equal(delay, 300);
+  assert.equal(delay, CONFIG.ai.demoDelayMs);
+  finish();
+  await pending;
+  await createDemoSource({ now, demoDelayMs: 0 }).ai.request('class', {});
+});
+
+test('まちがいなしの生徒や項目が少ない単元でも異なる問いを必要な数だけ作る', async () => {
+  const source = createDemoSource({ now, demoDelayMs: 0 });
+  const index = await source.loadIndex();
+  const classData = await source.loadClass('class1');
+  const analysis = analyze({ classData, index, unitId: 'light', now: now() });
+  const student = analysis.students.map(({ sid }) => buildStudentData({ analysis, classData, sid }))
+    .find(r => r?.data.wrongProblems.length === 0);
+  assert.ok(student);
+  const concept = student.data.concepts[0];
+  const problem = { concept: concept.key, text: '例' };
+  for (const [kind, data] of [['student', student.data], ['class', { concepts: [concept], problems: [] }],
+    ['class', { concepts: [concept], problems: Array(8).fill(problem) }], ['class', { concepts: [] }]]) {
+    const { result } = await source.ai.request(kind, data);
+    const key = kind === 'student' ? 'tasks' : 'reviewQuestions';
+    const rows = result[key];
+    assert.ok(rows.length >= CONFIG.ai[key + 'Min'] && rows.length <= CONFIG.ai.out[key]);
+    assert.equal(new Set(rows.map(r => r.question)).size, rows.length);
+    if (data.concepts.length) assert.ok(rows.every(r => data.concepts.some(c => c.key === r.conceptKey)));
+  }
+});
+
+test('練習の特殊な鍵は別の保存先と混ざらず、不正な作成日時は読まない', async () => {
+  const source = createDemoSource({ now });
+  const args = ['class', 'constructor', '__proto__'];
+  for (const createdAt of [0, 8.64e15, -1, 0.1, 8.64e15 + 1]) {
+    await source.saveAi(...args, { createdAt, model: '見本', result: {} });
+    assert.equal(await source.loadAi('class', '__proto__', 'constructor'), null);
+    assert.equal((await source.loadAi(...args))?.createdAt ?? null, [0, 8.64e15].includes(createdAt) ? createdAt : null);
+  }
 });

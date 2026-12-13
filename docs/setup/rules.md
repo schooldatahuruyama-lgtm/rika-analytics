@@ -124,7 +124,12 @@
 ## 反映後の確認
 
 - ルールのシミュレーションで、`teacherList/<uid>` が真の先生だけが `analytics/map`、`analytics/ai`、`analytics/manual` を読み書きでき、生徒・未ログインではすべて拒否されることを確認します。
-- 先生で `analytics/ai/class/test/light` に `{"createdAt":1,"model":"見本","result":"{}"}` を書き、その下の `review/findings-0` に `{"state":"adopted"}` を書けることを確認します。`state` が `adopted` と `rejected` 以外のときや、余分な欄があるときは拒否されます。
+- シミュレーションでは架空のデータを使い、次の操作を先生で試します。生徒と未ログインでも同じ場所の読み取り・保存・上書き・削除を試し、すべて拒否されることを確認します。
+  - `analytics/ai/class/test/light` と `analytics/ai/student/test/light` の両方で、`{"createdAt":1,"model":"見本","result":"{}"}` の保存と、`createdAt` を変えた上書きが通ることを確認します。`result` の文字列は 60000 字なら通り、60001 字なら拒否されます。
+  - それぞれの案の下の `review/findings-0` に `{"state":"adopted","note":"次回"}` を追加し、`state` を `rejected` に変更してから、印を削除できることを確認します。`note` は 200 字なら通り、201 字なら拒否されます。それ以外の `state` や余分な欄も拒否されます。
+  - `analytics/ai/chat/test/light/q-1` に `{"at":1,"question":"復習は？","answer":"{\"answer\":[]}" }` を保存し、古い質問を削除できることを確認します。`question` は 500 字なら通り、501 字なら拒否されます。
+  - 各文字数を試すときは、ほかの欄を正しい値のままにし、対象の欄だけに指定した数の半角英字を入れます。印の操作は親の案がある状態で試します。
+- `analytics/map` も今までどおり先生で読み書きできることを、次の例で確認します。
 - 先生で `analytics/map/links/c-test` に `{"from":"light/straight","to":"light/reflect-law","kind":"prereq"}` を書けること、空の項目名、不正な種類、余分な鍵が拒否されることを確認します。鍵は `c-` に続く英小文字・数字が 1〜60 文字のものだけです。`links/test` や `links/c-X` は拒否されます。
 - `removed/b-light~straight--light~reflect-law--prereq` には真偽値の `true` が通り、`false` は拒否されます。鍵は `b-` に続く英小文字・数字・`~`・`-` だけで、`removed/c-test` は拒否されます。印を削除して元に戻せることも確認します。
 - `unitOf/test` には `"light"` が通り、`"Light!"` は拒否されます。画面では対応先を理科クエストの単元に限ります。

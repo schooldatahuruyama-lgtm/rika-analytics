@@ -134,7 +134,8 @@ export function aiActions(net) {
     loadAi: asSource(async (scope, id, unitId) => {
       const row = table(await net.get(aiPath(scope, id, unitId)));
       const result = readResult(row.result);
-      if (!result || !Number.isFinite(row.createdAt) || !modelName(row.model)) return null;
+      if (!result || !modelName(row.model) || !Number.isInteger(row.createdAt)
+        || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
       const review = {};
       for (const [key, value] of Object.entries(table(row.review))) {
         const item = readReview(value);

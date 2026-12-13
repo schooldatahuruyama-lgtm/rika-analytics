@@ -1,3 +1,4 @@
+import { CONFIG } from '../config.js';
 import { DEMO } from './demo-data.js';
 import { demoResult } from './demo-ai.js';
 import { aiActions, mapActions, readChunks, SourceError } from '../repo.js';
@@ -30,7 +31,7 @@ function memory() {
   };
 }
 
-export function createDemoSource({ now }) {
+export function createDemoSource({ now, demoDelayMs = CONFIG.ai.demoDelayMs }) {
   const index = structuredClone(DEMO.index);
 
   function write(group, id, value) {
@@ -66,6 +67,7 @@ export function createDemoSource({ now }) {
     ai: {
       configured: true,
       async request(kind, data) {
+        if (demoDelayMs) await new Promise(resolve => setTimeout(resolve, demoDelayMs));
         return { result: demoResult(kind, data), model: '練習用の見本' };
       }
     },

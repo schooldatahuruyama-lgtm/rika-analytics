@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { confirmSend } from '../js/views/ai-box.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupDom } from './helpers/dom.js';
@@ -19,7 +21,7 @@ const old = { createdAt: Date.now(), model: '見本', result: {
 async function page(options = {}) {
   const root = setupDom();
   document.body = document.createElement('body');
-  const source = createDemoSource({ now: Date.now });
+  const source = createDemoSource({ now: Date.now, demoDelayMs: 0 });
   const index = await source.loadIndex();
   const classData = options.classData ?? await source.loadClass('class1');
   const state = { index, classData, classId: 'class1', unitId: 'light' };
@@ -30,7 +32,7 @@ async function page(options = {}) {
     (sid ? student : ai).render(root, { ...ctx });
     await tick();
   }
-  return { root, source, draw, state, get: label => button(root, label) };
+  return { root, source, draw, state, store: ctx.store, get: label => button(root, label) };
 }
 
 test('確認の小窓は伏せた内容を出し、やめる・Esc では送らない', async () => {
@@ -201,6 +203,12 @@ test('小窓は更新後も先頭から確認でき、画面を離れると閉�
   await refresh();
   assert.ok(dialog.open);
   assert.equal(dialog.querySelector('h2').getAttribute('autofocus'), '');
+  const before = button(root, make);
+  events.storage({ key: CONFIG.auth.key, newValue: '更新' });
+  await tick();
+  assert.notEqual(button(root, make), before);
+  assert.ok(button(root, make).disabled);
+  assert.ok(dialog.open);
   location.hash = '#/';
   events.hashchange();
   assert.equal(dialog.open, false);
@@ -220,4 +228,183 @@ test('生徒を切り替えても元の生徒だけに保存する', async () =>
   assert.doesNotMatch(root.textContent, /フィードバックの下書き/);
   assert.ok(await source.loadAi('student', 's99-001', 'light'));
   assert.equal(await source.loadAi('student', 's99-002', 'light'), null);
+});
+
+function type(input, text) {
+  input.value = text;
+  input.events.input();
+}
+
+test('結果を読めない間は作れず、読み直すと印のある案を出す。質問は送れる', async () => {
+  const { root, source, draw, get } = await page();
+  const fail = async () => { throw new Error(); };
+  source.loadAi = source.loadChat = fail;
+  let calls = 0;
+  source.ai.request = async () => { calls++; return { result: { answer: [] } }; };
+  await draw();
+  await draw();
+  assert.match(root.textContent, /保存した結果を読めませんでした。/);
+  assert.ok(get(make).disabled);
+  await get(make).events.click();
+  assert.equal(calls, 0);
+  type(root.querySelector('textarea'), '質問');
+  await get(show).events.click();
+  assert.equal(calls, 1);
+  source.loadAi = async () => ({ ...old, review: { 'findings-0': { state: 'adopted' } } });
+  await get('読み直す').events.click();
+  assert.ok(!get('作り直す').disabled);
+  assert.ok(!get('読み直す'));
+  assert.equal(get('採用').getAttribute('aria-pressed'), 'true');
+});
+
+test('描き直しでメモを保ち、別画面で作り直されたら古いメモも印も書かない', async () => {
+  const { root, source, draw, get } = await page();
+  const args = ['class', 'class1', 'light'];
+  await source.saveAi(...args, old);
+  await draw();
+  await get('採用').events.click();
+  type(root.querySelector('input'), '下書き');
+  await draw();
+  assert.equal(root.querySelector('input').value, '下書き');
+  let writes = 0;
+  source.saveReview = () => { writes++; };
+  await source.saveAi(...args, { ...old, createdAt: old.createdAt + 1, model: '新しい見本' });
+  await get('メモを保存').events.click();
+  assert.equal(writes, 0);
+  assert.match(root.textContent, /ほかの所で作り直されていました。新しい結果を出しました。/);
+  assert.match(root.textContent, /新しい見本/);
+  assert.equal(root.querySelector('input').value, '');
+  source.loadAi = async () => null;
+  await get('採用').events.click();
+  assert.equal(writes, 0);
+  assert.ok(get(make));
+  assert.ok(!get('採用'));
+});
+
+test('印の保存前に読めなければ元の印を残す', async () => {
+  const { root, source, draw, get } = await page();
+  await source.saveAi('class', 'class1', 'light', old);
+  await draw();
+  source.loadAi = async () => { throw new Error(); };
+  let writes = 0;
+  source.saveReview = () => { writes++; };
+  await get('却下').events.click();
+  assert.equal(writes, 0);
+  assert.equal(get('却下').getAttribute('aria-pressed'), 'false');
+  assert.match(root.textContent, /読めませんでした|保存できませんでした/);
+});
+
+test('送信中に組を変えても元の組だけに保存する', async () => {
+  const { root, source, draw, state, get } = await page();
+  let finish;
+  source.ai.request = () => new Promise(resolve => { finish = resolve; });
+  await draw();
+  const pending = get(make).events.click();
+  state.classId = 'class2';
+  state.classData = await source.loadClass('class2');
+  await draw();
+  finish(old);
+  await pending;
+  assert.ok(await source.loadAi('class', 'class1', 'light'));
+  assert.equal(await source.loadAi('class', 'class2', 'light'), null);
+  assert.doesNotMatch(root.textContent, /前の結果/);
+});
+
+for (const change of ['別の先生', 'ログアウト', '同じ先生で再ログイン']) {
+  test('送信中に' + change + 'なら、答えを出さず保存せず入力も捨てる', async () => {
+    const { root, source, draw, store, get } = await page();
+    let uid = 'a', finish;
+    source.uid = () => uid;
+    source.ai.request = () => new Promise(resolve => { finish = resolve; });
+    await draw();
+    type(root.querySelector('textarea'), '下書き');
+    const pending = get(make).events.click();
+    await tick();
+    if (change === '別の先生') uid = 'b';
+    else {
+      uid = null;
+      ai.clearSession(store);
+      if (change === '同じ先生で再ログイン') uid = 'a';
+    }
+    await draw();
+    finish(old);
+    await pending;
+    assert.equal(await source.loadAi('class', 'class1', 'light'), null);
+    assert.doesNotMatch(root.textContent, /前の結果|聞いています/);
+    assert.equal(root.querySelector('textarea').value, '');
+  });
+}
+
+test('結果の描画が失敗しても生徒の判定と作り直しを出す', async () => {
+  const { root, source, draw, get } = await page();
+  source.loadAi = async () => ({ ...old, createdAt: Infinity });
+  await draw('s99-001');
+  assert.match(root.textContent, /学習項目ごとの判定と根拠/);
+  assert.match(root.textContent, /保存した結果を出せませんでした。作り直してください。/);
+  assert.ok(get('作り直す'));
+});
+
+test('伏せた質問を保存・表示し、保存できなかった質問も次の履歴に残す', async () => {
+  let sent;
+  const { root, source, draw, get } = await page({ confirmSend(data) { sent = data; return true; } });
+  await draw();
+  type(root.querySelector('textarea'), '3番の s99-003 は？');
+  await get(show).events.click();
+  const [entry] = await source.loadChat('class1', 'light');
+  assert.equal(entry.question, '3番の （ID） は？');
+  assert.ok(root.textContent.includes(entry.question));
+  const save = source.saveChat;
+  source.saveChat = async () => { throw new Error(); };
+  type(root.querySelector('textarea'), '未保存の質問');
+  await get(show).events.click();
+  source.saveChat = save;
+  type(root.querySelector('textarea'), '続き');
+  await get(show).events.click();
+  await draw();
+  assert.match(root.textContent, /未保存の質問（保存できていません）/);
+  assert.ok(sent.history.some(h => h.question === '未保存の質問'));
+});
+
+test('小窓は見出しから始まり、外側では閉じず、取り消すと元のボタンに戻る', async () => {
+  const { get, draw, state } = await page({ confirmSend: undefined });
+  await draw();
+  const start = get(make);
+  start.focus();
+  const pending = start.events.click();
+  const dialog = document.body.querySelector('dialog');
+  assert.equal(document.activeElement.tag, 'h2');
+  let prevented = false;
+  dialog.events.keydown({ key: 'Enter', preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  dialog.events.click?.({ target: dialog });
+  assert.ok(dialog.open);
+  assert.ok(dialog.querySelector('.ai-preview-body'));
+  assert.ok(!button(dialog.querySelector('.ai-preview-body'), '送る'));
+  assert.ok(dialog.textContent.includes('集計 ' + state.analysis.students.length + ' 人・振り返り '));
+  button(dialog, 'やめる').focus();
+  button(dialog, 'やめる').events.click();
+  await pending;
+  assert.equal(document.activeElement, start);
+  await draw('s99-001');
+  const next = get('この生徒の AI の案を作る').events.click();
+  const studentDialog = document.body.querySelectorAll('dialog').at(-1);
+  assert.match(studentDialog.textContent, /この生徒 1 人分/);
+  studentDialog.close();
+  await next;
+});
+
+test('質問の小窓は最後の振り返りにある生徒を重複なく数える', async () => {
+  await page();
+  const reflections = ['生徒A', '生徒A', '生徒B'].map(student => ({ student }));
+  const pending = confirmSend({ context: { reflections } }, { students: 30, chars: 100 });
+  const dialog = document.body.querySelector('dialog');
+  assert.match(dialog.textContent, /集計 30 人・振り返り 2 人分/);
+  dialog.close();
+  assert.equal(await pending, false);
+});
+
+test('小窓は中身だけをスクロールし、スマホでは印を横に並べる', () => {
+  const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ai-preview-body\s*\{[^}]*overflow-y: auto/);
+  assert.match(css, /@media \(max-width: 600px\)\s*\{\s*\.ai-review\s*\{[^}]*grid-template-columns: repeat\(2,/);
 });

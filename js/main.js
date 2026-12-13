@@ -39,6 +39,7 @@ function draw() {
   const route = parseRoute(location.hash);
   const ctx = { state, store, route, source };
   const { status, analysis, classId, unitId } = state;
+  if (status !== 'ready') ai.clearSession(store);
   const sameHash = previous?.hash === location.hash;
   const samePage = sameHash && previous.status === status
     && previous.classId === classId && previous.unitId === unitId;
@@ -72,6 +73,12 @@ function draw() {
 store.subscribe(draw);
 window.addEventListener('hashchange', draw);
 window.addEventListener('storage', event => {
-  if (event.key === CONFIG.auth.key) store.refresh();
+  if (event.key !== CONFIG.auth.key && event.key !== null) return;
+  // 削除の通知が届く前に同じ先生が入り直している場合もある。
+  if (!source.demo && event.newValue === null) {
+    ai.clearSession(store);
+    previous = null;
+  }
+  store.refresh();
 });
 store.start();

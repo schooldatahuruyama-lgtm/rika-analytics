@@ -428,3 +428,29 @@ test('古い質問を消せなくても新しい質問の保存は成功する',
   assert.deepEqual(removed, ['analytics/ai/chat/c/u/q-0']);
   assert.equal((await repo.loadChat('c', 'u'))[0].at, CONFIG.ai.chatKeep);
 });
+
+test('特殊な鍵を区別し、作成日時は日付の範囲内の整数だけを読む', async () => {
+  const { repo, data, writes } = setup();
+  const args = ['class', '__proto__', 'constructor'];
+  const path = 'analytics/ai/class/__proto__/constructor';
+  await repo.saveAi(...args, draft);
+  assert.equal(writes[0][0], path);
+  for (const createdAt of [0, 8.64e15, -1, 0.5, 8.64e15 + 1, '1']) {
+    data[path] = { ...writes[0][1], createdAt };
+    const saved = await repo.loadAi(...args);
+    if ([0, 8.64e15].includes(createdAt)) assert.equal(saved.createdAt, createdAt);
+    else assert.equal(saved, null);
+    assert.equal(await repo.loadAi('class', 'constructor', '__proto__'), null);
+  }
+});
+
+test('質問の書き込みに失敗したら古い質問を整理しない', async () => {
+  const calls = [];
+  const repo = createRepo({ net: {
+    async put() { calls.push('put'); throw new NetError('denied'); },
+    async get() { calls.push('get'); },
+    async remove() { calls.push('remove'); }
+  } });
+  await assert.rejects(repo.saveChat('c', 'u', { id: 'q-a', at: 1, question: '問', answer }), { kind: 'denied' });
+  assert.deepEqual(calls, ['put']);
+});

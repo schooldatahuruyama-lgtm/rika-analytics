@@ -62,22 +62,31 @@ function preview(data) {
 }
 
 export function confirmSend(data, info) {
+  const context = data.context ?? data;
+  const count = new Set(context.reflections.map(r => r.student)).size;
+  const people = data.selfEval ? 'この生徒 1 人分' : '集計 ' + info.students + ' 人・振り返り ' + count + ' 人分';
   return new Promise(resolve => {
     let send = false;
-    const dialog = el('dialog', { class: 'ai-preview', 'aria-labelledby': 'ai-title', onClose: () => {
-      dialog.remove?.();
-      resolve(send);
-    } },
-    el('h2', { id: 'ai-title', tabindex: '-1', autofocus: '' }, 'AI に送る内容'),
-    el('p', {}, '生徒は『生徒A』などの呼び名で送ります。クラス名・出席番号・生徒 ID は送りません。振り返りの文の中に名前が書かれていると、そのまま送られます。下で確かめてください。'),
-    el('p', {}, info.students, ' 人分・送る内容は約 ', info.chars, ' 字'),
-    info.truncated && el('p', { class: 'notices' }, '多いので、新しいものだけを送ります'),
-    preview(data),
+    const title = el('h2', { id: 'ai-title', tabindex: '-1', autofocus: '' }, 'AI に送る内容');
+    const dialog = el('dialog', {
+      class: 'ai-preview', 'aria-labelledby': 'ai-title', closedby: 'closerequest',
+      onKeydown: event => { if (event.key === 'Enter') event.preventDefault(); },
+      onClose: () => {
+        dialog.remove?.();
+        resolve(send);
+      }
+    },
+    el('div', { class: 'ai-preview-body' }, title,
+      el('p', {}, '生徒は『生徒A』などの呼び名で送ります。クラス名・出席番号・生徒 ID は送りません。振り返りの文の中に名前が書かれていると、そのまま送られます。下で確かめてください。'),
+      el('p', {}, people, '・送る内容は約 ', info.chars, ' 字'),
+      info.truncated && el('p', { class: 'notices' }, '多いので、新しいものだけを送ります'),
+      preview(data)),
     el('div', { class: 'items' },
       el('button', { onClick: () => { send = true; dialog.close(); } }, '送る'),
       el('button', { onClick: () => dialog.close() }, 'やめる')));
     document.body.append(dialog);
     dialog.showModal();
+    title.focus();
   });
 }
 

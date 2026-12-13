@@ -71,7 +71,8 @@ async function fails(options, status, error, count) {
 }
 
 test('上限は画面と同じで、ログを出さない', () => {
-  assert.deepEqual(LIMITS, CONFIG.ai);
+  const { demoDelayMs, maxDateMs, ...shared } = CONFIG.ai;
+  assert.deepEqual(LIMITS, shared);
   assert.doesNotMatch(readFileSync(new URL('../worker/ai-worker.js', import.meta.url), 'utf8'), /console\s*\./);
 });
 

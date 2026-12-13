@@ -12,7 +12,7 @@ test('未設定・印なし・期限切れ・本文のバイト数超過では�
   let calls = 0;
   const fetch = () => { calls++; };
   for (const address of ['', 'http://example.invalid', null, [url]]) {
-    const ai = createAiClient({ url: address, fetch, auth });
+    const ai = createAiClient({ url: address, fetch, auth: { token() { calls++; } } });
     assert.equal(ai.configured, false);
     await assert.rejects(ai.request('class', {}), failure('ai-config'));
   }
@@ -66,5 +66,28 @@ test('通信切れと時間切れは offline で、やり直さない', async ()
     const config = { ai: { ...CONFIG.ai, timeoutMs: 5 } };
     await assert.rejects(createAiClient({ url, auth, fetch, config }).request('student', {}), failure('offline'));
     assert.equal(calls, 1);
+  }
+});
+
+test('本文の途中で時間切れなら offline。成功・失敗ともタイマーを解除する', async t => {
+  const timers = new Set();
+  t.mock.method(globalThis, 'setTimeout', fn => { timers.add(fn); return fn; });
+  t.mock.method(globalThis, 'clearTimeout', fn => timers.delete(fn));
+  for (const timeout of [false, true]) {
+    const fetch = async (_, { signal }) => ({
+      async json() {
+        assert.equal(timers.size, 1);
+        if (timeout) {
+          const [abort] = timers;
+          abort();
+          signal.throwIfAborted();
+        }
+        return { ok: true, result: {} };
+      }
+    });
+    const pending = createAiClient({ url, auth, fetch }).request('class', {});
+    if (timeout) await assert.rejects(pending, failure('offline'));
+    else await pending;
+    assert.equal(timers.size, 0);
   }
 });

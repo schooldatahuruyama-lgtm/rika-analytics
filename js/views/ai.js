@@ -3,7 +3,13 @@ import { buildClassData, buildStudentData, buildAskData, cleanResult, toStored }
 import { el } from '../lib/dom.js';
 import { aiMessage, confirmSend, renderResult } from './ai-box.js';
 
+// ログインごとに別の箱を使う。同じ先生が入り直しても前の通信は引き継がない。
 const pages = new WeakMap();
+export function clearSession(store) {
+  pages.delete(store);
+}
+
+const readError = '保存した結果を読めませんでした。';
 const saveError = '保存できませんでした（規則の追加がまだかもしれません。docs/setup/rules.md）';
 const buttons = { class: 'クラスの分析を作る', student: 'この生徒の AI の案を作る', ask: '送る内容を見る' };
 const headings = { class: 'クラスの分析', student: 'AI の案', ask: '質問する' };
@@ -28,8 +34,10 @@ function box(ctx, kind, sid) {
   const uid = source.uid?.();
   const key = JSON.stringify([kind, classId, unitId, sid]);
   if (!pages.has(store) || pages.get(store).uid !== uid) pages.set(store, { uid, boxes: new Map() });
-  const boxes = pages.get(store).boxes;
-  const page = boxes.get(key) ?? { question: '', history: [], drafts: new Map() };
+  const session = pages.get(store);
+  const current = () => pages.get(store) === session && source.uid?.() === uid;
+  const { boxes } = session;
+  const page = boxes.get(key) ?? { loadState: 'idle', question: '', history: [], drafts: new Map() };
   boxes.set(key, page);
   const numberOf = student => analysis.students.find(s => s.sid === student)?.number;
   const build = () => sid ? buildStudentData({ analysis, classData, index, sid })
@@ -44,10 +52,14 @@ function box(ctx, kind, sid) {
   });
   if (ask) panel.append(question, el('p', {}, '生徒の名前を書かないでください。『3番』と書くと、呼び名に直して送ります。'));
   if (!available) panel.append(el('p', {}, 'データが足りません'));
-  panel.append(start, status, alert, output);
+  const retry = el('div');
+  panel.append(start, status, alert, retry, output);
 
   function controls() {
-    start.disabled = !available || !!page.busy || (ask && !page.question.trim());
+    const failed = !ask && page.loadState === 'failed';
+    if (failed) retry.replaceChildren(el('button', { onClick: load }, '読み直す'));
+    else retry.replaceChildren();
+    start.disabled = failed || !available || !!page.busy || (ask && !page.question.trim());
     start.textContent = page.stored ? '作り直す' : buttons[kind];
     if (ask) {
       question.disabled = !!page.busy && page.busy !== 'load';
@@ -58,19 +70,27 @@ function box(ctx, kind, sid) {
     alert.textContent = page.error ?? '';
   }
 
-  function update(focus) {
+  function resultBox(stored, options) {
+    try {
+      return renderResult(kind, stored, options);
+    } catch {
+      return el('p', { role: 'alert' }, '保存した結果を出せませんでした。作り直してください。');
+    }
+  }
+
+  function update(focus, closed = false) {
     controls();
     const options = { students: analysis.students, sid, onReview, drafts: page.drafts, disabled: !!page.busy || !!page.unsaved };
     if (ask) {
       output.replaceChildren(...page.history.map(entry => el('div', { class: 'lesson' },
-        el('strong', {}, '先生: ', entry.question), el('div', {}, 'AI: ',
-          renderResult(kind, { id: entry.id, result: entry.answer }, options)))));
+        el('strong', {}, '先生: ', entry.question, entry.unsaved && '（保存できていません）'), el('div', {}, 'AI: ',
+          resultBox({ id: entry.id, result: entry.answer }, options)))));
     } else if (page.stored) {
       const open = new Set([...output.querySelectorAll('details')].filter(d => d.open).map(d => d.getAttribute('data-open-key')));
-      output.replaceChildren(renderResult(kind, page.stored, options));
+      output.replaceChildren(resultBox(page.stored, options));
       for (const d of output.querySelectorAll('details')) d.open = open.has(d.getAttribute('data-open-key'));
-    }
-    if (focus && document.activeElement === document.body) {
+    } else output.replaceChildren();
+    if (focus && (closed || document.activeElement === document.body)) {
       const target = [...panel.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focus);
       target?.focus({ preventScroll: true });
     }
@@ -84,30 +104,49 @@ function box(ctx, kind, sid) {
     update();
   }
   function end() {
+    if (!current()) return;
+    const closed = page.busy === 'confirm';
     page.busy = null;
-    page.update(page.focus);
+    page.update(page.focus, closed);
     page.focus = null;
     page.update = null;
   }
 
+  function replaceResult(stored) {
+    page.stored = stored;
+    page.loadState = stored ? 'found' : 'empty';
+    page.drafts.clear();
+  }
+
   async function load() {
+    if (page.busy || !current()) return;
+    page.loadState = 'loading';
+    page.error = '';
     begin('load');
     try {
-      if (ask) page.history = await source.loadChat(classId, unitId);
-      else page.stored = await source.loadAi(kind, id, unitId);
-      page.loaded = true;
-      page.error = '';
+      if (ask) {
+        page.history = await source.loadChat(classId, unitId);
+        page.loadState = page.history.length ? 'found' : 'empty';
+      } else replaceResult(await source.loadAi(kind, id, unitId));
     } catch {
-      page.error = '保存した結果を読みこめませんでした。通信と規則を確かめてください（docs/setup/rules.md）。';
+      page.loadState = 'failed';
+      page.error = ask ? '保存した質問を読めませんでした。' : readError;
     } finally {
       end();
     }
   }
 
   async function onReview(key, value) {
-    if (page.busy || page.unsaved || source.uid?.() !== uid) return;
+    if (page.busy || page.unsaved || !current()) return;
     begin('save');
     try {
+      const latest = await source.loadAi(kind, id, unitId);
+      if (!current()) return;
+      if (!latest || latest.createdAt !== page.stored.createdAt) {
+        replaceResult(latest);
+        page.error = 'ほかの所で作り直されていました。新しい結果を出しました。';
+        return;
+      }
       await source.saveReview(kind, id, unitId, key, value);
       page.stored.review ??= {};
       if (value) page.stored.review[key] = value;
@@ -122,7 +161,7 @@ function box(ctx, kind, sid) {
   }
 
   async function send() {
-    if (start.disabled || page.busy || source.uid?.() !== uid) return;
+    if (start.disabled || page.busy || !current()) return;
     if (page.stored && !confirm('今の結果と、採用・却下の印が消えます。作り直しますか？')) return;
     const base = build();
     const request = ask ? buildAskData({ classRequest: base, question: page.question, history: page.history, numberOf }) : base;
@@ -138,13 +177,14 @@ function box(ctx, kind, sid) {
       truncated: (data.context ?? data).truncated
     };
     begin('confirm');
+    page.focus = start.dataset.focusKey;
     try {
-      if (!await (ctx.confirmSend ?? confirmSend)(data, info) || source.uid?.() !== uid) return;
+      if (!await (ctx.confirmSend ?? confirmSend)(data, info) || !current()) return;
       page.error = '';
       page.busy = 'send';
       page.update();
       const { result, model } = await source.ai.request(kind, data);
-      if (source.uid?.() !== uid) return;
+      if (!current()) return;
       const clean = cleanResult(kind, result, data);
       if (!clean) {
         page.error = aiMessage('ai-failed');
@@ -152,17 +192,22 @@ function box(ctx, kind, sid) {
       }
       const answer = toStored(clean, labels, numberOf);
       const at = Date.now();
-      page.loaded = true;
       page.busy = 'save';
       if (ask) {
-        const entry = { at, id: 'q-' + crypto.randomUUID().replaceAll('-', ''), question: page.question, answer };
+        const question = toStored(data.question, labels, numberOf);
+        const entry = { at, id: 'q-' + crypto.randomUUID().replaceAll('-', ''), question, answer };
+        page.loadState = 'found';
         page.history = [entry, ...page.history].slice(0, CONFIG.ai.chatKeep);
         page.question = '';
         page.update();
-        await source.saveChat(classId, unitId, entry);
+        try {
+          await source.saveChat(classId, unitId, entry);
+        } catch (error) {
+          entry.unsaved = true;
+          throw error;
+        }
       } else {
-        page.drafts.clear();
-        page.stored = { createdAt: at, result: answer, model };
+        replaceResult({ createdAt: at, result: answer, model });
         page.unsaved = true;
         page.update();
         await source.saveAi(kind, id, unitId, page.stored);
@@ -176,7 +221,7 @@ function box(ctx, kind, sid) {
   }
 
   if (page.busy) page.update = update;
-  if (!page.loaded && !page.busy) load();
+  if (page.loadState === 'idle') load();
   else update();
   return panel;
 }
