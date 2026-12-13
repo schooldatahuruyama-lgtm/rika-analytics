@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeLinks, linksOf, traceBack, rikaUnitOfLesson } from '../js/map-logic.js';
-import { LINKS } from '../js/map-links.js';
+import { LINKS, builtinLinkId } from '../js/map-links.js';
 import { UNITS, CONCEPTS, conceptByKey } from '../js/map-data.js';
 
 const A = 'light/straight';
@@ -101,7 +101,8 @@ test('LINKS: 形が正しく、項目が実在する', () => {
   const ids = new Set();
   const seen = new Set();
   for (const l of LINKS) {
-    assert.ok(/^b-\d+$/.test(l.id), l.id);
+    assert.match(l.id, /^b-[a-z0-9~-]+--[a-z0-9~-]+--(prereq|related|advanced)$/);
+    assert.equal(l.id, builtinLinkId(l.from, l.to, l.kind));
     assert.ok(!ids.has(l.id));
     ids.add(l.id);
     assert.ok(conceptByKey(l.from), 'from ' + l.from);
@@ -132,4 +133,8 @@ test('LINKS: 前提に輪が無い', () => {
     const back = traceBack(LINKS, c.key, 100).map(x => x.key);
     assert.ok(!back.includes(c.key), c.key);
   }
+});
+
+test('builtinLinkId は中身から決まる', () => {
+  assert.equal(builtinLinkId('light/straight', 'space/sp-moon', 'prereq'), 'b-light~straight--space~sp-moon--prereq');
 });
