@@ -84,7 +84,7 @@ test('保存後の読みこみ失敗から一覧を取り直すまで編集を�
   ctx.source.loadIndex = async () => { throw new Error(); };
   change();
   await tick();
-  assert.match(root.textContent, /保存しましたが、新しい結果を読みこめませんでした。「更新」を押してください。/);
+  assert.match(root.textContent, /保存しましたが、新しい結果を読みこめませんでした。「読み直す」を押してください。/);
   await ctx.store.selectClass('c');
   assert.equal(root.querySelector('fieldset').disabled, true);
   change();
@@ -175,6 +175,6 @@ test('保存後の一覧取得に失敗し、途中で選んだ別の組だけ�
   pending.reject(new Error());
   await tick();
   assert.equal(ctx.state.classId, 'b');
-  assert.match(root.textContent, /保存しましたが、新しい結果を読みこめませんでした。「更新」を押してください。/);
+  assert.match(root.textContent, /保存しましたが、新しい結果を読みこめませんでした。「読み直す」を押してください。/);
   assert.equal(root.querySelector('fieldset').disabled, true);
 });

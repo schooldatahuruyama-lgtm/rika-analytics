@@ -206,7 +206,7 @@
   - `lib/dom.js`: `el(tag, attrs, ...children)`（`class`・`dataset`・`on<Event>`・`aria-*`。文字は `textContent` で入れ、`innerHTML` を使わない）、`clear(node)`。
   - `lib/charts.js`（SVG の文字を返さず、`el` で作った要素を返す。計算は別の関数にしてテストする）: `stackedBarParts(counts, order) → [{ id, x, width }]`（0〜100 の割合）、`stackedBar(counts)`、`linePoints(values, width, height) → 'x,y x,y…'`（null は線を切る）、`lineChart(series, labels)`、`stageCell(result, { onClick, title })`（段階の 1 文字＋色。`unmeasured` は class `stage-unmeasured` のしま）。
   - `views/*.js`: どれも `export function render(root, ctx)`。`ctx = { state, store, route, go(name, params), source }`。
-  - `shell.js`: 上の帯（アプリ名、年度・クラス・単元の `<select>`、「更新」、最後に読みこんだ時刻、ホーム／成長と定着／学習内容マップ へのリンク）、`notices` と `classData.problems` の帯、練習モードの帯（`これは練習モードです。架空のデータを出しています`）。
+  - `shell.js`: 上の帯（アプリ名、年度・クラス・単元の `<select>`、「読み直す」、最後に読みこんだ時刻、ホーム／成長と定着／学習内容マップ へのリンク）、`notices` と `classData.problems` の帯、練習モードの帯（`これは練習モードです。架空のデータを出しています`）。
   - `home.js`: 設計書 5 章の図の順。「今、確かめること」は、要支援の候補／クラスで弱い項目（`weak` の先頭、理解以上の割合）／自己評価と差が大きい生徒／未測定が多い生徒（「データ不足です。未理解ではありません」）／マップに無い項目・結べない単元・読めなかった記録（あるときだけ）。数字（平均正答率・1 回目の正答率・測定ずみ N/M 人）、項目ごとの積み上げ棒、ヒートマップ（`<table>`、生徒の列は `position: sticky`、ますは `stageCell`、押すと根拠の小窓: 出題の数・1 回目の正解・やり直し・最後に答えた日・定着の確認・難しい問題）。項目が無い単元は「この単元は、理科クエストの教材がまだありません」、生徒がいないクラスは「このクラスには生徒がいません」。
   - `login.js`: `signed-out`・`not-teacher`・`error` のときの案内と、授業ログへのリンク（`CONFIG.auth.jugyoUrl`）、「練習モードで見る」（`?demo=1`）。
   - `main.js`: `?demo=1` なら `createDemoSource`、そうでなければ `createRepo`。`hashchange` で描き直す。画面の切り替えで `store` は作り直さない。

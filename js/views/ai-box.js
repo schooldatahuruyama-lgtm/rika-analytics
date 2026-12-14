@@ -37,6 +37,7 @@ const labels = {
 function valueOf(field, value) {
   if (value == null) return '—（データなし）';
   if (typeof value === 'boolean') return value ? 'あり' : 'なし';
+  if (field === 'lesson' || field === 'index') return `${value + 1} 回目の授業（送る番号 ${value}）`;
   if (field === 'counts') return Object.entries(value).map(([id, n]) => stageInfo(id).label + ' ' + n + ' 人').join('、');
   if (field === 'stage') return stageInfo(value).label;
   if (field === 'gap') return gapLabel(value) || value;
@@ -51,7 +52,7 @@ function reflection(row) {
   const entries = Object.entries(fields);
   return el('li', { class: 'lesson' },
     el('strong', {}, student ?? 'この生徒',
-      lesson != null && '・' + (lesson + 1) + ' 回目の授業', '・自己評価 ', valueOf('level', level)),
+      lesson != null && '・' + valueOf('lesson', lesson), '・自己評価 ', valueOf('level', level)),
     entries.filter(([key]) => text.includes(key)).map(([key, value]) =>
       el('div', {}, labels[key], '　', valueOf(key, value))),
     entries.filter(([key]) => !text.includes(key)).map(([key, value]) =>
@@ -109,7 +110,7 @@ export function confirmSend(data, info) {
     const title = el('h2', { id: 'ai-title', tabindex: '-1', autofocus: '' }, 'AI に送る内容');
     const dialog = el('dialog', {
       class: 'ai-preview', 'aria-labelledby': 'ai-title', closedby: 'closerequest',
-      onKeydown: event => { if (event.key === 'Enter') event.preventDefault(); },
+      onKeydown: event => { if (event.key === 'Enter' && event.target?.localName !== 'summary') event.preventDefault(); },
       onClose: () => {
         dialog.remove?.();
         resolve(send);

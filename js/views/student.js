@@ -90,7 +90,9 @@ function answersTable(answers, shown) {
     more.textContent = `もっと見る（残り ${remaining} 件）`;
   }
   appendRows(shown || CONFIG.view.answerFirst);
-  return el('section', {}, el('h2', {}, `解答の一覧（全 ${answers.length} 件）`),
+  const range = answers.length >= CONFIG.detail.maxAnswers
+    ? `新しい順に ${CONFIG.detail.maxAnswers} 件まで` : `全 ${answers.length} 件`;
+  return el('section', {}, el('h2', {}, `解答の一覧（${range}）`),
     !answers.length ? 'まだ記録がありません' : el('table', { class: 'records answers', role: 'table' },
       el('thead', { role: 'rowgroup' }, el('tr', { role: 'row' }, ['日時', '項目', '問題文', '種類', '正誤'].map(t => el('th', { scope: 'col', role: 'columnheader' }, t)))), body), more);
 }
@@ -115,6 +117,10 @@ function reflections(lessons) {
     }));
 }
 
+export function snapshot(root) {
+  return { answers: root.querySelector('.answers tbody')?.childElementCount };
+}
+
 export function render(root, ctx) {
   const { state } = ctx;
   const { analysis: a, classData } = state;
@@ -126,7 +132,7 @@ export function render(root, ctx) {
     return;
   }
   const { answers } = studentDetail(a, classData, sid);
-  const shown = root.querySelector('.answers tbody')?.childElementCount;
+  const shown = ctx.restore?.answers ?? snapshot(root).answers;
   const sections = [
     ['判定と根拠', evidence(a, sid)], ['点の移り変わり', timeline(state, sid)],
     ['解答', answersTable(answers, shown)], ['振り返り', reflections(a.selfEval[sid].lessons)],

@@ -70,14 +70,17 @@ function draw() {
   const top = window.scrollY;
   let restored;
   if (!sameGroup || status !== 'ready' || navHash === hash) trail.clear();
-  else if (!sameHash) restored = trail.move({ hash: previous.hash, y: top, open: opened() }, hash);
+  else if (!sameHash) {
+    const view = views[previous.name].snapshot?.(root);
+    restored = trail.move({ hash: previous.hash, y: top, open: opened(), view }, hash);
+  }
   if (!samePage) {
     navHash = null;
     document.body?.querySelector('.ai-preview')?.close();
   }
   const last = trail.last();
   const back = last && { hash: last.hash, label: backLabel(last.hash, analysis.students) };
-  const ctx = { state, store, route, source, back, navigate };
+  const ctx = { state, store, route, source, back, navigate, restore: restored?.view };
   const focusKey = document.activeElement?.dataset.focusKey;
   const openKeys = samePage ? opened() : restored?.open;
   const main = shell.render(root, ctx);
@@ -86,7 +89,7 @@ function draw() {
   if (!samePage) clear(main);
   if (status === 'ready') views[route.name].render(main, ctx);
   else login.render(main, ctx);
-  previous = { hash, status, year, classId, unitId, analysis };
+  previous = { hash, name: route.name, status, year, classId, unitId, analysis };
   for (const node of root.querySelectorAll('details')) {
     if (openKeys?.has(node.getAttribute('data-open-key'))) node.open = true;
   }

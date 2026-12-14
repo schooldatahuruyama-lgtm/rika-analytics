@@ -2,6 +2,7 @@
 class Element {
   constructor(tag) {
     this.tag = tag;
+    this.localName = tag;
     this.attrs = new Map();
     this.dataset = {};
     this.children = [];
@@ -15,9 +16,24 @@ class Element {
   getAttribute(key) { return this.attrs.get(key); }
   removeAttribute(key) { this.attrs.delete(key); }
   addEventListener(name, fn) { this.events[name] = fn; }
-  append(...nodes) { this.children.push(...nodes); }
+  get isConnected() {
+    return this === document.getElementById('app') || this === document.body || !!this.parentNode?.isConnected;
+  }
+  remove() {
+    if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+    this.parentNode = null;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      node.remove();
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
   replaceChildren(...nodes) {
-    this.children = nodes;
+    for (const node of this.children) node.parentNode = null;
+    this.children = [];
+    this.append(...nodes);
     if (this.tag === 'select') Object.assign(this, nodes, { length: nodes.length });
   }
   get childElementCount() { return this.children.filter(n => n.tag !== '#text').length; }
@@ -30,7 +46,7 @@ class Element {
         || n.getAttribute('class')?.split(' ').some(c => part === '.' + c)
         || (part === '[data-focus-key]' && n.dataset.focusKey);
       if (!match) return n.querySelectorAll(selector);
-      return rest.length ? n.querySelectorAll(rest.join(' ')) : [n];
+      return rest.length ? n.querySelectorAll(rest.join(' ')) : [n, ...n.querySelectorAll(selector)];
     });
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0]; }

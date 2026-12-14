@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupDom } from './helpers/dom.js';
+import { CONFIG } from '../js/config.js';
 import { analyze } from '../js/analysis.js';
 import { DEMO } from '../js/demo/demo-data.js';
 import * as student from '../js/views/student.js';
@@ -19,11 +20,11 @@ const classData = {
   })) } }
 };
 
-function render(view, params, unitId = 'light', back = null) {
+function render(view, params, unitId = 'light', back = null, data = classData) {
   const root = setupDom();
   const loadedAt = new Date(2026, 10, 22).getTime();
-  const analysis = analyze({ classData, index, unitId, now: loadedAt });
-  view.render(root, { back, state: { classData, index, classId: 'c', analysis, loadedAt }, route: { params } });
+  const analysis = analyze({ classData: data, index, unitId, now: loadedAt });
+  view.render(root, { back, state: { classData: data, index, classId: 'c', analysis, loadedAt }, route: { params } });
   assert.doesNotMatch(root.textContent, /非表示の氏名/);
   return root;
 }
@@ -51,6 +52,13 @@ test('生徒の記述は文字のまま表示し、解答は30件ずつ増やす
       more.events.click();
     }
   }
+});
+
+test('解答が上限に届いたら全件とせず、新しい順の表示範囲を出す', () => {
+  const max = CONFIG.detail.maxAnswers;
+  const entries = Array.from({ length: max + 1 }, (_, i) => ({ ...classData.logs.a.entries[0], problemId: 'p' + i }));
+  const root = render(student, { sid: 'a' }, 'light', null, { ...classData, logs: { a: { entries } } });
+  assert.ok(root.querySelectorAll('h2').some(h => h.textContent === `解答の一覧（新しい順に ${max} 件まで）`));
 });
 
 test('月日と点を離し、未測定の前提を言い切らずに案内する', () => {
@@ -218,4 +226,88 @@ test('もどると開閉と位置が戻り、ナビとクラス変更で来た�
   go('#/student/s99-001');
   await root.querySelector('#class').events.change({ target: { value: 'class2' } });
   assert.equal(back().textContent, '← ホーム');
+});
+
+test('解答を追加して項目へ進んでもどると、件数と位置が戻る', async t => {
+  const root = setupDom();
+  globalThis.location = { search: '?demo=1', hash: '#/student/s99-001' };
+  const events = {};
+  globalThis.window = { addEventListener(name, fn) { events[name] = fn; }, scrollTo(x, y) { this.scrollY = y; } };
+  t.mock.method(globalThis, 'setInterval', () => 1);
+  await import('../js/main.js?answers');
+  await new Promise(resolve => setImmediate(resolve));
+  function follow(link) {
+    location.hash = link.getAttribute('href');
+    events.hashchange();
+  }
+  root.querySelectorAll('button').find(b => b.dataset.focusKey === 'answers-more').events.click();
+  assert.equal(root.querySelector('.answers tbody').childElementCount, 33);
+  const evidence = root.querySelector('.evidence');
+  evidence.open = true;
+  window.scrollY = 830;
+  follow(evidence.querySelector('a'));
+  assert.equal(window.scrollY, 0);
+  follow(root.querySelector('main a'));
+  assert.equal(root.querySelector('.answers tbody').childElementCount, 33);
+  assert.ok(root.querySelector('.evidence').open);
+  assert.equal(window.scrollY, 830);
+});
+
+test('単元・年度・再ログイン・別タブの先生の変更で来た道と開閉と位置を忘れる', async t => {
+  const root = setupDom();
+  const events = {};
+  globalThis.location = { search: '', hash: '#/student/a' };
+  globalThis.window = { addEventListener(name, fn) { events[name] = fn; }, scrollTo(x, y) { this.scrollY = y; } };
+  let uid = 'teacher';
+  globalThis.localStorage = { getItem: () => uid && JSON.stringify({ uid, refreshToken: 'test' }) };
+  globalThis.indexedDB = null;
+  t.after(() => {
+    delete globalThis.localStorage;
+    delete globalThis.indexedDB;
+  });
+  t.mock.method(globalThis, 'setInterval', () => 1);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === 'POST') return Response.json({ user_id: uid, id_token: 'test', expires_in: 3600 });
+    if (path.startsWith('/teacherList/')) return Response.json(true);
+    if (path === '/classes.json') return Response.json({ c: { name: '1組', year: 2026 }, d: { name: '1組', year: 2025 } });
+    if (path.startsWith('/members/')) return Response.json({ a: 1 });
+    if (path === '/rika/classUnit.json') return Response.json({ c: 'light', d: 'light' });
+    return Response.json({});
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  await import('../js/main.js?session-trail');
+  await tick();
+  function go(hash) {
+    location.hash = hash;
+    events.hashchange();
+  }
+  async function login(next) {
+    uid = next;
+    events.storage({ key: CONFIG.auth.key, newValue: localStorage.getItem(CONFIG.auth.key) });
+    await tick();
+  }
+  for (const change of ['unit', 'year', 'login', 'storage']) {
+    root.querySelector('nav a').events.click({});
+    go('#/');
+    const records = () => root.querySelectorAll('details').find(d => d.getAttribute('data-open-key') === 'records');
+    records().open = true;
+    window.scrollY = 390;
+    go('#/student/a');
+    assert.match(root.querySelector('main a').textContent, /にもどる/);
+    if (change === 'login') {
+      await login(null);
+      assert.ok(root.querySelector('.login'));
+      await login('teacher');
+    } else if (change === 'storage') await login('other');
+    else {
+      const value = change === 'unit' ? 'force' : '2025';
+      await root.querySelector('#' + change).events.change({ target: { value } });
+      assert.equal(String(root.querySelector('#' + change).value), value);
+    }
+    assert.equal(root.querySelector('main a').textContent, '← ホーム', change);
+    go('#/');
+    assert.equal(window.scrollY, 0, change);
+    assert.ok(!records().open, change);
+  }
 });
