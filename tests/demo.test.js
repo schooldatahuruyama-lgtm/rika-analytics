@@ -133,10 +133,14 @@ test('練習の AI は送信せず、3 種類とも渡した根拠だけを使�
     if (result.findings) {
       const keys = data.reflections.map(r => r.key);
       assert.ok(result.findings.every(f => f.evidence.length && f.evidence.every(k => keys.includes(k))));
-    } else assert.ok(result.answer[0].evidence.length);
+    } else if (kind === 'ask') assert.ok(result.answer[0].evidence.length);
     if (kind === 'class') {
-      assert.ok(result.findings.length);
-      assert.equal(result.reviewQuestions[0].conceptKey, data.problems[0].concept);
+      assert.equal(result.summary.length, 2);
+      assert.equal(new Set(result.summary).size, 2);
+      assert.deepEqual(result.lesson[0].steps.map(s => s.minutes), [2, 3, 3]);
+      assert.deepEqual(result.lesson[0].evidence, ['c:light/refract-dir']);
+      assert.ok(result.students.length);
+      for (const row of result.students) assert.ok(data.reflections.some(r => r.student === row.student && r.key === row.evidence[0]));
     }
   }
   assert.equal(fetch.mock.callCount(), 0);
@@ -145,16 +149,14 @@ test('練習の AI は送信せず、3 種類とも渡した根拠だけを使�
 test('練習のまとめは疑問がある振り返りから 2 件まで引用し、振り返りがなければ空', async () => {
   const source = createDemoSource({ now, demoDelayMs: 0 });
   const concepts = [{ key: 'c:a', title: '光', score: 50, understoodRate: 50 }];
-  for (const kind of ['class', 'student']) {
-    const reflections = ['', 'なぜ曲がる？', '光'.repeat(40), 'ほかの疑問'].map((question, i) =>
-      ({ key: 'r:生徒A:' + i, question }));
-    const { result } = await source.ai.request(kind, { concepts, reflections });
-    assert.deepEqual(result.findings.filter(f => f.kind === 'fact'), [
-      { kind: 'fact', evidence: [reflections[1].key], text: '『なぜ曲がる？』という疑問が書かれています。' },
-      { kind: 'fact', evidence: [reflections[2].key], text: '『' + '光'.repeat(30) + '』という疑問が書かれています。' }
-    ]);
-    assert.deepEqual((await source.ai.request(kind, { concepts, reflections: [] })).result.findings, []);
-  }
+  const reflections = ['', 'なぜ曲がる？', '光'.repeat(40), 'ほかの疑問'].map((question, i) =>
+    ({ key: 'r:生徒A:' + i, question }));
+  const { result } = await source.ai.request('student', { concepts, reflections });
+  assert.deepEqual(result.findings.filter(f => f.kind === 'fact'), [
+    { kind: 'fact', evidence: [reflections[1].key], text: '『なぜ曲がる？』という疑問が書かれています。' },
+    { kind: 'fact', evidence: [reflections[2].key], text: '『' + '光'.repeat(30) + '』という疑問が書かれています。' }
+  ]);
+  assert.deepEqual((await source.ai.request('student', { concepts, reflections: [] })).result.findings, []);
 });
 
 test('練習の案・質問は作り直した source に残らない', async () => {
@@ -193,12 +195,11 @@ test('まちがいなしの生徒や項目が少ない単元でも異なる問�
   assert.ok(student);
   const concept = student.data.concepts[0];
   const problem = { concept: concept.key, text: '例' };
-  for (const [kind, data] of [['student', student.data], ['class', { concepts: [concept], problems: [] }],
-    ['class', { concepts: [concept], problems: Array(8).fill(problem) }], ['class', { concepts: [] }]]) {
-    const { result } = await source.ai.request(kind, data);
-    const key = kind === 'student' ? 'tasks' : 'reviewQuestions';
-    const rows = result[key];
-    assert.ok(rows.length >= CONFIG.ai[key + 'Min'] && rows.length <= CONFIG.ai.out[key]);
+  for (const data of [student.data, { concepts: [concept], wrongProblems: [] },
+    { concepts: [concept], wrongProblems: Array(8).fill(problem) }, { concepts: [] }]) {
+    const { result } = await source.ai.request('student', data);
+    const rows = result.tasks;
+    assert.ok(rows.length >= CONFIG.ai.tasksMin && rows.length <= CONFIG.ai.out.tasks);
     assert.equal(new Set(rows.map(r => r.question)).size, rows.length);
     if (data.concepts.length) assert.ok(rows.every(r => data.concepts.some(c => c.key === r.conceptKey)));
   }
@@ -212,4 +213,23 @@ test('練習の特殊な鍵は別の保存先と混ざらず、不正な作成�
     assert.equal(await source.loadAi('class', '__proto__', 'constructor'), null);
     assert.equal((await source.loadAi(...args))?.createdAt ?? null, [0, 8.64e15].includes(createdAt) ? createdAt : null);
   }
+});
+
+test('練習の予定と質問に準備メモが反映され、他単元は弱い項目と疑問を使う', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw Error(); });
+  const { ai } = createDemoSource({ now, demoDelayMs: 0 });
+  const concepts = [{ key: 'c:a', title: '重さ', understoodRate: 80 }, { key: 'c:b', title: '体積', understoodRate: 20 }];
+  const reflections = [{ key: 'r:生徒A:0', student: '生徒A', question: '水を使う？' },
+    { key: 'r:生徒B:0', student: '生徒B', learned: '', level: 1 }];
+  const { result } = await ai.request('class', { concepts, reflections, plan: '実験' });
+  assert.match(result.lesson[0].why, /^先生の予定に合わせました。/);
+  assert.match(JSON.stringify(result.lesson), /体積/);
+  assert.match(JSON.stringify(result.lesson), /水を使う？/);
+  assert.deepEqual(result.students.map(r => r.kind).sort(), ['lost', 'support']);
+  const answer = await ai.request('ask', { context: { concepts }, memo: result });
+  assert.equal(answer.result.answer[0].text.split('\n')[0], '準備メモの『' + result.lesson[0].title + '』をもとに答えます。');
+  const empty = (await ai.request('class', { concepts })).result;
+  assert.deepEqual(empty.summary, []);
+  assert.deepEqual(empty.students, []);
+  assert.equal(fetch.mock.callCount(), 0);
 });

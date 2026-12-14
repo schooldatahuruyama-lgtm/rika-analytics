@@ -136,13 +136,13 @@ test('根拠と文を整え、余分な欄と継承した欄を読まない', ()
   }
 });
 
-test('クラスと個人の問題の鍵は送った項目だけ', () => {
+test('個人の問題の鍵は送った項目だけ', () => {
   const data = buildClassData(reflections()).data;
   const question = { question: 'なぜ', answer: '光', conceptKey: 'c:ない' };
-  const raw = { findings: [], nextLesson: [], reviewQuestions: [question], improvements: [] };
-  assert.equal(cleanResult('class', raw, data).reviewQuestions[0].conceptKey, '');
+
   const tasks = [{ ...question, conceptKey: data.concepts[0].key }];
   const student = { tasks, findings: [], talk: [{ text: ' ' }], feedback: { text: 'よい' } };
+  assert.equal(cleanResult('student', { ...student, tasks: [question] }, data).tasks[0].conceptKey, '');
   assert.deepEqual(cleanResult('student', student, data), { ...student, talk: [] });
 });
 
@@ -392,13 +392,89 @@ test('全員未測定の割合・前提の人数・個人の段階と点', () =>
 
 test('整えた後に中身がなければ失敗、1つでもあれば残す', () => {
   const empty = { question: ' ', answer: '' };
-  const group = { findings: [], nextLesson: [], reviewQuestions: [empty], improvements: [] };
+  const group = { summary: [' '], lesson: [], students: [], improvements: [] };
   const person = { findings: [], talk: [], tasks: [empty], feedback: { text: ' ' } };
   assert.equal(cleanResult('class', group, {}), null);
   assert.equal(cleanResult('student', person, {}), null);
   assert.equal(cleanResult('ask', { answer: [{ text: ' ' }] }, {}), null);
   const row = { question: '問い', answer: '答え' };
-  assert.equal(cleanResult('class', { ...group, reviewQuestions: [empty, row] }, {}).reviewQuestions.length, 1);
+  assert.equal(cleanResult('class', { ...group, summary: [row.question] }, {}).summary.length, 1);
   assert.equal(cleanResult('student', { ...person, tasks: [row] }, {}).tasks.length, 1);
   assert.equal(cleanResult('student', { ...person, feedback: { text: '光' } }, {}).feedback.text, '光');
+});
+
+const memo = {
+  v: 2, people: 2, plan: '1番と99番目', summary: ['1番の疑問'],
+  lesson: [{ title: '光', why: '99番', prep: '', steps: [{ minutes: 3, teacher: '1番', students: '' }],
+    ask: '', check: '', evidence: ['r:1番:0'] }],
+  improvements: [{ target: '図', change: '1番', reason: '', evidence: [] }],
+  students: [{ student: '1番', kind: 'support', seen: '99番', action: '1番', evidence: [] }]
+};
+
+test('予定を伏せて空白を取り、空なら省き、上限で切る', () => {
+  const args = reflections();
+  assert.equal(buildClassData({ ...args, plan: ' 1年1組 3番 s99-111 ' }).data.plan, '（組） （番） （ID）');
+  assert.equal(buildClassData({ ...args, plan: '１０３番、3番目' }).data.plan, '（番）、3番目');
+  assert.ok(!('plan' in buildClassData({ ...args, plan: '  ' }).data));
+  assert.equal(buildClassData({ ...args, plan: '光'.repeat(301) }).data.plan.length, 300);
+});
+
+test('質問の準備メモは今の呼び名に戻し、文と種類だけを送る', () => {
+  const classRequest = buildClassData(reflections());
+  const ask = memo => buildAskData({ classRequest, question: '例', memo, numberOf: id => id === 'a' ? 1 : 2 }).data;
+  const data = ask(memo);
+  assert.equal(data.memo.plan, '生徒Aと（番）目');
+  assert.equal(data.memo.lesson[0].steps[0].teacher, '生徒A');
+  assert.deepEqual(data.memo.students[0], { student: '生徒A', kind: 'support', seen: '（番）', action: '生徒A' });
+  assert.doesNotMatch(JSON.stringify(data.memo), /evidence|people|"v"|\d番/);
+  assert.ok(!('memo' in ask({ ...memo, v: 1 })));
+  assert.ok(!('memo' in ask({ ...memo, v: undefined })));
+});
+
+test('振り返りを減らす前に個別、改善の順でメモを省く', () => {
+  const { maxBodyBytes, tokenMax, envelopeBytes } = CONFIG.ai;
+  for (const spare of [900, 500]) {
+    const classRequest = buildClassData(reflections());
+    const ask = memo => buildAskData({ classRequest, question: '例', memo }).data;
+    const size = Buffer.byteLength(JSON.stringify(ask({ ...memo, students: [], improvements: [] })));
+    classRequest.data.padding = 'x'.repeat(maxBodyBytes - tokenMax - envelopeBytes - size - spare);
+    const data = ask({ ...memo, students: [{ ...memo.students[0], seen: '光'.repeat(600) }],
+      improvements: [{ ...memo.improvements[0], change: 'x'.repeat(600) }] });
+    assert.equal(data.memo.truncated, true);
+    assert.ok(!data.memo.students?.length);
+    assert.equal(!!data.memo.improvements?.length, spare === 900);
+    assert.equal(data.context.reflections.length, 2);
+  }
+});
+
+test('準備メモの必須の文、分、本人の振り返り、重複を確かめて保存する', () => {
+  const { data, labels } = buildClassData(reflections());
+  const evidence = ['r:生徒B:1', 'r:生徒A:0', data.concepts[0].key, 'r:生徒A:9'];
+  const student = { student: '生徒A', seen: '例', kind: 'lost', evidence };
+  const raw = { summary: [' ', ' 文 ', ...Array(6).fill('長'.repeat(700))],
+    lesson: [{ title: '空', steps: [] }, { steps: [{ teacher: '例' }] },
+      { title: '図', evidence, steps: [{ teacher: ' ' }, ...[50, 51, -1, 1.2, '1', 3].map(minutes => ({ teacher: '示す', minutes }))] }],
+    improvements: [{ target: '図' }, { change: '例' }, { target: '図', change: '色' }],
+    students: [{ ...student, student: '生徒Z' }, { ...student, kind: '他' }, { ...student, seen: '' },
+      student, { ...student, kind: 'support' }, { ...student, student: '生徒B', kind: 'misconception' }] };
+  const result = cleanResult('class', raw, data);
+  assert.deepEqual(result.summary.map(s => s.length), [1, 600, 600]);
+  assert.equal(result.lesson.length, 1);
+  assert.deepEqual(result.lesson[0].steps.map(r => r.minutes), [50, 0, 0, 0, 0]);
+  assert.deepEqual(result.lesson[0].evidence, evidence.slice(0, 3));
+  assert.deepEqual(result.improvements, [{ target: '図', change: '色', reason: '', evidence: [] }]);
+  assert.deepEqual(result.students.map(r => r.kind), ['lost', 'misconception']);
+  assert.deepEqual(result.students[0].evidence, ['r:生徒A:0']);
+  const stored = toStored(result, labels, id => id === 'a' ? 3 : null);
+  assert.deepEqual(stored.students, [{ ...student, student: '3番', action: '', evidence: ['r:3番:0'] }]);
+});
+
+test('準備メモの行と文は上限の倍数までしか読まない', () => {
+  const { out, scanRowsFactor, scanTextFactor } = CONFIG.ai;
+  const summary = Array(out.summary * scanRowsFactor).fill(' '.repeat(out.textMax * scanTextFactor) + '外');
+  Object.defineProperty(summary, summary.length, { get() { throw Error(); } });
+  const result = cleanResult('class', { summary, lesson: [], improvements: [{ target: '図', change: '色' }],
+    students: [Object.create({ student: '生徒A', kind: 'lost', seen: '例' })] }, buildClassData(reflections()).data);
+  assert.deepEqual(result.summary, []);
+  assert.deepEqual(result.students, []);
 });

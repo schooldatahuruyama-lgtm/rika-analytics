@@ -179,6 +179,12 @@ function fitBody(data, ai) {
   const context = data.context ?? data;
   const rows = context.reflections;
   if (bytes(data) <= limit) return true;
+  for (const field of ['students', 'improvements']) {
+    if (!data.memo?.[field]?.length) continue;
+    delete data.memo[field];
+    data.memo.truncated = true;
+    if (bytes(data) <= limit) return true;
+  }
   if (!rows.length) return false;
   rows.pop();
   context.truncated = true;
@@ -197,7 +203,7 @@ function finish(data, ai, measured) {
   return { data, info };
 }
 
-export function buildClassData({ analysis, classData, index, config = CONFIG, random }) {
+export function buildClassData({ analysis, classData, index, config = CONFIG, random, plan }) {
   const { ai } = config;
   const a = analysis;
   const names = classNames(index);
@@ -224,6 +230,10 @@ export function buildClassData({ analysis, classData, index, config = CONFIG, ra
     ...reflectionsOf(a, lessons, labels, ai, names)
   };
   if (book.truncated) data.truncated = true;
+  // 保存した案と同じく、3 桁の出席番号も予定に残さない。
+  const masked = maskText(plan, { names }).replace(/(?<![0-9０-９])[0-9０-９]{3}\s*番(?!目)/g, '（番）').trim();
+  if (masked) data.plan = cut(masked, ai.planMax);
+  if (masked.length > ai.planMax) data.truncated = true;
   const request = finish(data, ai, a.overview.measured);
   if (!request) return null;
   labels.sent = new Set(data.reflections.map(r => r.student));
@@ -286,7 +296,34 @@ function answerText(answer, hide, max) {
   return cut(result, max);
 }
 
-export function buildAskData({ classRequest, question, history = [], numberOf, index }) {
+const studentKinds = ['lost', 'misconception', 'support'];
+
+// 保存した結果から質問に使う文だけを選び、番号を今回の呼び名に戻す。
+function memoData(memo, hide, ai) {
+  const { out } = ai;
+  const text = value => cut(hide(value), out.textMax);
+  const rows = (row, field) => {
+    const items = own(row, field);
+    return Array.isArray(items) ? items.slice(0, out[field]) : [];
+  };
+  const words = (row, fields) => Object.fromEntries(fields.map(key => [key, text(own(row, key))]));
+  const data = {
+    summary: rows(memo, 'summary').map(text),
+    lesson: rows(memo, 'lesson').map(row => ({
+      ...words(row, ['title', 'why', 'prep', 'ask', 'check']),
+      steps: rows(row, 'steps').map(step => words(step, ['teacher', 'students']))
+    })),
+    improvements: rows(memo, 'improvements').map(row => words(row, ['target', 'change', 'reason'])),
+    students: rows(memo, 'students').filter(row => studentKinds.includes(own(row, 'kind'))).map(row => ({
+      ...words(row, ['student', 'seen', 'action']), kind: row.kind
+    }))
+  };
+  const plan = cut(hide(own(memo, 'plan')), ai.planMax);
+  if (plan) data.plan = plan;
+  return data;
+}
+
+export function buildAskData({ classRequest, question, history = [], numberOf, index, memo }) {
   if (!classRequest) return null;
   const { ai } = CONFIG;
   const names = index ? classNames(index) : classRequest.names ?? [];
@@ -309,6 +346,7 @@ export function buildAskData({ classRequest, question, history = [], numberOf, i
       answer: answerText(turn.answer, hide, ai.historyAnswerMax)
     }));
     const data = { context, question: prompt, history: turns };
+    if (own(memo, 'v') === ai.memoVersion) data.memo = memoData(memo, hide, ai);
     const count = context.reflections.length;
     if (!fitBody(data, ai)) return null;
     if (count === context.reflections.length) return { data, labels: { ...classRequest.labels, sent } };
@@ -328,7 +366,7 @@ export function evidenceKeys(data) {
 }
 
 const fields = {
-  class: ['findings', 'nextLesson', 'reviewQuestions', 'improvements'],
+  class: ['summary', 'lesson', 'improvements', 'students'],
   student: ['findings', 'talk', 'tasks'],
   ask: ['answer']
 };
@@ -345,47 +383,71 @@ function readResult(kind, raw, data, config) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof kind !== 'string' || !Object.hasOwn(fields, kind)) return null;
   const { out, scanRowsFactor, scanTextFactor } = config.ai;
   const keys = evidenceKeys(data);
-  const textOf = (row, field) => {
-    const value = own(row, field);
-    return typeof value === 'string' ? cut(cut(value, out.textMax * scanTextFactor).trim(), out.textMax) : '';
-  };
+  const sent = new Set(kind === 'class' ? data?.reflections?.map(r => own(r, 'student')) : []);
+  const used = new Set();
+  const text = value => typeof value === 'string' ? cut(cut(value, out.textMax * scanTextFactor).trim(), out.textMax) : '';
+  const textOf = (row, field) => text(own(row, field));
+  function collect(rows, max, read) {
+    const items = [];
+    if (!Array.isArray(rows)) return items;
+    const limit = Math.min(rows.length, max * scanRowsFactor);
+    for (let i = 0; i < limit && items.length < max; i++) {
+      const item = read(own(rows, i));
+      if (item) items.push(item);
+    }
+    return items;
+  }
+  function evidenceOf(row, student) {
+    return collect(own(row, 'evidence'), out.evidenceMax, key =>
+      keys.has(key) && (!student || key.startsWith('r:' + student + ':')) ? key : null);
+  }
+  function cleanStep(row) {
+    const teacher = textOf(row, 'teacher'), minutes = own(row, 'minutes');
+    if (!teacher || Array.isArray(row)) return null;
+    return { minutes: Number.isInteger(minutes) && minutes >= 0 && minutes <= out.minutesMax ? minutes : 0,
+      teacher, students: textOf(row, 'students') };
+  }
   function cleanRow(field, row) {
+    if (field === 'summary') return text(row);
     if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
-    if (field === 'reviewQuestions' || field === 'tasks') {
+    if (field === 'lesson') {
+      const title = textOf(row, 'title');
+      const steps = collect(own(row, 'steps'), out.steps, cleanStep);
+      if (!title || !steps.length) return null;
+      return { title, why: textOf(row, 'why'), prep: textOf(row, 'prep'), steps,
+        ask: textOf(row, 'ask'), check: textOf(row, 'check'), evidence: evidenceOf(row) };
+    }
+    if (field === 'improvements') {
+      const target = textOf(row, 'target'), change = textOf(row, 'change');
+      if (!target || !change) return null;
+      return { target, change, reason: textOf(row, 'reason'), evidence: evidenceOf(row) };
+    }
+    if (field === 'students') {
+      const student = own(row, 'student'), kind = own(row, 'kind');
+      if (typeof student !== 'string' || !student || !sent.has(student) || used.has(student) || !studentKinds.includes(kind)) return null;
+      const seen = textOf(row, 'seen'), action = textOf(row, 'action');
+      if (!seen && !action) return null;
+      used.add(student);
+      return { student, kind, seen, action, evidence: evidenceOf(row, student) };
+    }
+    if (field === 'tasks') {
       const question = textOf(row, 'question'), answer = textOf(row, 'answer');
       if (!question || !answer) return null;
       const key = own(row, 'conceptKey');
       return { question, answer, conceptKey: keys.has(key) && key.startsWith('c:') ? key : '' };
     }
-    const text = textOf(row, 'text');
-    if (!text) return null;
-    if (field === 'talk') return { text };
-    const refs = own(row, 'evidence');
-    const evidence = [];
-    if (Array.isArray(refs)) {
-      const limit = Math.min(refs.length, out.evidenceMax * scanRowsFactor);
-      for (let i = 0; i < limit && evidence.length < out.evidenceMax; i++) {
-        const key = own(refs, i);
-        if (keys.has(key)) evidence.push(key);
-      }
-    }
-    if (field === 'findings' || field === 'answer') {
-      const kind = own(row, 'kind') === 'fact' && evidence.length ? 'fact' : 'guess';
-      return { kind, text, evidence };
-    }
-    return { text, evidence };
+    const message = textOf(row, 'text');
+    if (!message) return null;
+    if (field === 'talk') return { text: message };
+    const evidence = evidenceOf(row);
+    return { kind: own(row, 'kind') === 'fact' && evidence.length ? 'fact' : 'guess', text: message, evidence };
   }
 
   const result = {};
   for (const field of fields[kind]) {
     const rows = own(raw, field);
     if (!Array.isArray(rows)) return null;
-    result[field] = [];
-    const limit = Math.min(rows.length, out[field] * scanRowsFactor);
-    for (let i = 0; i < limit && result[field].length < out[field]; i++) {
-      const item = cleanRow(field, own(rows, i));
-      if (item) result[field].push(item);
-    }
+    result[field] = collect(rows, out[field], row => cleanRow(field, row));
   }
   if (kind === 'student') {
     const text = textOf(own(raw, 'feedback'), 'text');
@@ -419,6 +481,9 @@ export function toStored(result, labels, numberOf) {
       });
     }
     if (field === 'evidence') return value.map(storedKey).filter(Boolean);
+    if (field === 'students' && Array.isArray(value)) {
+      return value.filter(row => numberLabel(row.student)).map(row => replace(row));
+    }
     if (Array.isArray(value)) return value.map(item => replace(item));
     if (value && typeof value === 'object') {
       const row = Object.fromEntries(Object.entries(value).map(([key, v]) => [key, replace(v, key)]));

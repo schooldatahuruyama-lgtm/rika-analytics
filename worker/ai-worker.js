@@ -1,11 +1,11 @@
 // Cloudflare にこのファイルだけを貼るため、CONFIG.ai と同じ値を置く。
 export const LIMITS = {
   timeoutMs: 60000, maxBodyBytes: 200000, envelopeBytes: 200, textMax: 400, reflectionsMaxStudents: 60, reflectionsMaxChars: 24000,
-  problemsMax: 20, wrongProblemsMax: 10, questionMax: 500, historyTurns: 6, chatKeep: 20,
+  problemsMax: 20, wrongProblemsMax: 10, questionMax: 500, planMax: 300, historyTurns: 6, chatKeep: 20,
   resultMaxChars: 60000, noteMax: 200,
   tokenMax: 4096, maxOutputTokens: 8192, materialMax: 200, conceptsMax: 100, weeksMax: 60, lessonsMax: 100,
-  historyAnswerMax: 800, scanRowsFactor: 5, scanTextFactor: 4, reviewQuestionsMin: 3, tasksMin: 2,
-  out: { findings: 8, nextLesson: 5, reviewQuestions: 5, improvements: 5, talk: 3, tasks: 4, answer: 6, textMax: 600, evidenceMax: 6 }
+  historyAnswerMax: 800, scanRowsFactor: 5, scanTextFactor: 4, tasksMin: 2,
+  out: { summary: 3, lesson: 3, steps: 5, students: 12, minutesMax: 50, improvements: 2, findings: 8, talk: 3, tasks: 4, answer: 6, textMax: 600, evidenceMax: 6 }
 };
 
 const origin = 'https://schooldatahuruyama-lgtm.github.io';
@@ -77,7 +77,25 @@ function reflections(individual) {
   };
 }
 
+const optional = read => value => value === undefined ? undefined : read(value);
+const plan = optional(text(LIMITS.planMax));
+const studentKinds = ['lost', 'misconception', 'support'];
+const word = text(out.textMax);
+const memo = record({
+  plan, truncated: optional(boolean),
+  summary: list(out.summary, word),
+  lesson: list(out.lesson, record({
+    title: word, why: word, prep: word, ask: word, check: word,
+    steps: list(out.steps, record({ teacher: word, students: word }))
+  })),
+  improvements: optional(list(out.improvements, record({ target: word, change: word, reason: word }))),
+  students: optional(list(out.students, record({
+    student: key(/^(生徒[A-Z]{1,2}|（番）)$/), kind: field(v => studentKinds.includes(v)), seen: word, action: word
+  })))
+});
+
 const classData = record({
+  plan,
   unit,
   concepts: list(LIMITS.conceptsMax, record({ key: conceptKey, title, counts, understoodRate: nullable })),
   problems: list(LIMITS.problemsMax, record({ ...problem, n: count, rate: number })),
@@ -111,7 +129,7 @@ const readers = {
     return data;
   },
   ask: record({
-    context: classData, question,
+    context: classData, question, memo: optional(memo),
     history: list(LIMITS.historyTurns, record({ question, answer: text(LIMITS.historyAnswerMax) }))
   })
 };
@@ -134,14 +152,32 @@ const common = [
   '問題は中学生に合うものにし、答えと項目の鍵 conceptKey（該当なしは空文字）を付けます。'
 ].join('\n');
 const instructions = {
-  class: common + '\nfindings には、振り返りから読み取れることを書きます。多くの生徒が書いている疑問、まちがって覚えていそうなこと（その可能性）、よく分かったと書かれていること、をまとめます。'
-    + 'もとにした振り返りの key（r: で始まる）を evidence に入れます。振り返りに書いてあることは事実（fact）、そこから考えたことは推定（guess）にします。振り返りが少なくて読み取れないときは、findings を少なく（0 個でも）してかまいません。'
-    + '\nreviewQuestions は、理解以上の割合が低い項目と、振り返りの疑問に合わせて作ります。そのまま授業で使える問いと、短い答えにします。'
-    + '\nnextLesson と improvements は、振り返りの疑問にどう答えるかを中心に、短く書きます。',
+  class: [
+    common,
+    '次の授業の準備メモを二軸で書きます。軸 1 は授業（summary・lesson・improvements）、軸 2 は個別の対応（students）です。復習問題は作りません。',
+    'summary は振り返りから見えるクラスのようすを短い文でまとめます。材料のない欄は空の配列にします。',
+    'lesson は、いちばん新しい授業の振り返りにある具体的な疑問やつまずきに答える活動にします。補足が要る所やもっと細かくやる所を、次の授業のどこに何分で入れるか書きます。',
+    '理由と準備、先生が見せる物、生徒が書く物・比べる物、見届けることを具体的に書きます。問いかけは教室でそのまま言える言葉にします。',
+    'plan（先生の予定）があれば時間・実験の有無・進む内容を合わせ、無ければ授業の始めの 5〜10 分に入る大きさにします。',
+    '「理解を深める」「図を使って説明する」「ペアで話し合う」「復習を充実させる」だけで終わる案は禁止です。単元名を入れかえても通じる案は書き直します。',
+    '行った授業のやり方や、生徒が選んだ誤答を想像で補いません。improvements は変える物（板書・図・プリント・実験の手順・発問）を名指しします。',
+    'students は振り返りの文から読み取れる生徒だけ、同じ呼び名は一度だけです。該当が無ければ 0 人でよく、evidence は本人の振り返りの鍵だけです。',
+    'lost は分かったことが書けていない・「分からない」と書いている、misconception は理科としてまちがった考えを書いている、support は疑問が残っている・自己評価が低いなど手立てがあるとよい場合です。',
+    'seen に振り返りから見えることを「〜の可能性」と言い切らずに書き、action に先生の手立て（声かけの言葉や確かめる問い）を書きます。人格・能力・家庭にはふれません。',
+    '架空の見本（密度。例の鍵や内容は写しません）',
+    JSON.stringify({
+      lesson: [{ title: '導入で同じ体積の金属を比べる', why: '重いほど密度が大きいのかという疑問から', prep: '同じ体積の鉄とアルミの立方体、はかり',
+        steps: [{ minutes: 5, teacher: '二つを並べて質量を測る', students: '体積と質量を表に書き、密度を比べる' }],
+        ask: '質量だけで比べられたのは何が同じだから？', check: '体積をそろえた理由を言えるか', evidence: ['r:生徒A:0'] }],
+      students: [{ student: '生徒A', kind: 'support', seen: '重さだけで比べてよいか迷っている可能性',
+        action: '鉄を半分に切ると密度も半分になるかな？', evidence: ['r:生徒A:0'] }]
+    })
+  ].join('\n'),
   student: common + '\nfindings には、この生徒の振り返りとまちがえた問題から読み取れることを書きます（数字の言いかえは書きません）。'
     + '\ntasks は、まちがえた問題と段階の低い項目に合わせて作ります。声かけの案とフィードバックの下書きも出してください。'
     + '\nこの生徒の段階・点・まちがえた問題・振り返りの行の key を使います。',
   ask: common + '\nクラスのデータと履歴を参考に、先生の質問（question）に答えてください。'
+    + '\nmemo は、前に作った準備メモです。先生がその案について聞いたら、memo をもとに直した案を答えます。'
     + '\n答えにも、もとにした行の key を evidence に入れます。'
     + '\n先生がすぐ使える形（手順、声かけの言葉、問いの例）で、短く答えます。'
 };
@@ -158,9 +194,16 @@ const exercise = schema({ question: string, answer: string, conceptKey: string }
 const message = schema({ text: string });
 const schemas = {
   class: schema({
-    findings, nextLesson: array(schema(suggestion), out.nextLesson),
-    reviewQuestions: array(exercise, out.reviewQuestions, LIMITS.reviewQuestionsMin),
-    improvements: array(schema(suggestion), out.improvements)
+    summary: array(string, out.summary),
+    lesson: array(schema({
+      title: string, why: string, prep: string,
+      steps: array(schema({ minutes: { type: 'integer', minimum: 0, maximum: out.minutesMax },
+        teacher: string, students: string }), out.steps, 1),
+      ask: string, check: string, evidence: suggestion.evidence
+    }), out.lesson),
+    improvements: array(schema({ target: string, change: string, reason: string, evidence: suggestion.evidence }), out.improvements),
+    students: array(schema({ student: string, kind: { type: 'string', enum: studentKinds },
+      seen: string, action: string, evidence: suggestion.evidence }), out.students)
   }),
   student: schema({ findings, talk: array(message, out.talk), tasks: array(exercise, out.tasks, LIMITS.tasksMin), feedback: message }),
   ask: schema({ answer: array(finding, out.answer) })

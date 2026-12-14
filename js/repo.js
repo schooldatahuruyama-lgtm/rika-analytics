@@ -112,6 +112,11 @@ function validChat({ id, at, question, answer }) {
 
 // 練習モードでは同じ形のデータをメモリだけに置く。
 export function aiActions(net) {
+  function validMemo(scope, result) {
+    return scope !== 'class' || result?.v !== CONFIG.ai.memoVersion || (Number.isSafeInteger(result.people) && result.people >= 0
+      && shortText(result.plan, CONFIG.ai.planMax));
+  }
+
   async function loadChat(classId, unitId) {
     const rows = table(await net.get(chatPath(classId, unitId)));
     const entries = [];
@@ -127,13 +132,13 @@ export function aiActions(net) {
     loadAi: asSource(async (scope, id, unitId) => {
       const row = table(await net.get(aiPath(scope, id, unitId)));
       const result = readResult(row.result);
-      if (!result || !modelName(row.model) || !Number.isInteger(row.createdAt)
+      if (!result || !validMemo(scope, result) || !modelName(row.model) || !Number.isInteger(row.createdAt)
         || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
       return { createdAt: row.createdAt, model: row.model, result };
     }),
     saveAi: asSource((scope, id, unitId, { createdAt, model, result }) => {
       const path = aiPath(scope, id, unitId);
-      if (!Number.isFinite(createdAt) || !modelName(model)) throw new SourceError('server');
+      if (!Number.isFinite(createdAt) || !modelName(model) || !validMemo(scope, result)) throw new SourceError('server');
       return net.put(path, { createdAt, model, result: resultText(result) });
     }),
     loadChat: asSource(loadChat),

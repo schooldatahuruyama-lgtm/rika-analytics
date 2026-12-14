@@ -28,8 +28,9 @@ const body = { token, kind: 'class', data: classRequest.data };
 const exercise = { question: '光の進み方は？', answer: '直進', conceptKey: body.data.concepts[0].key };
 const finding = { kind: 'guess', text: '復習が必要かもしれません', evidence: [exercise.conceptKey] };
 const results = {
-  class: { findings: [finding], nextLesson: [{ text: '実験', evidence: [] }],
-    reviewQuestions: Array(LIMITS.reviewQuestionsMin).fill(exercise), improvements: [{ text: '図を使う', evidence: [] }] },
+  class: { summary: ['疑問'], lesson: [{ title: '光', why: '', prep: '', steps: [{ minutes: 3, teacher: '示す', students: '' }],
+    ask: '', check: '', evidence: [] }], improvements: [{ target: '図', change: '色', reason: '', evidence: [] }],
+    students: [{ student: '生徒A', kind: 'lost', seen: '例', action: '', evidence: [] }] },
   student: { findings: [finding], talk: [{ text: '図をかこう' }],
     tasks: Array(LIMITS.tasksMin).fill(exercise), feedback: { text: 'よくできました' } },
   ask: { answer: [finding] }
@@ -72,7 +73,7 @@ async function fails(options, status, error, count) {
 }
 
 test('上限は画面と同じで、ログを出さない', () => {
-  const { demoDelayMs, maxDateMs, chatShow, demoFindingsMax, demoQuestionChars, ...shared } = CONFIG.ai;
+  const { memoVersion, demoMinutes, demoDelayMs, maxDateMs, chatShow, demoFindingsMax, demoQuestionChars, ...shared } = CONFIG.ai;
   assert.deepEqual(LIMITS, shared);
   assert.doesNotMatch(readFileSync(new URL('../worker/ai-worker.js', import.meta.url), 'utf8'), /console\s*\./);
 });
@@ -194,10 +195,10 @@ test('3 種類の build 結果から既知の欄だけを渡し、答えの文�
     }
     assert.doesNotMatch(sent.instructions, /半分以上|まず、人数|数がある事実/);
     if (kind === 'class') {
-      assert.match(sent.instructions, /findings.*振り返りから読み取れること.*r:.*evidence.*fact.*guess.*0 個/);
-      assert.match(sent.instructions, /reviewQuestions.*理解以上の割合が低い項目.*振り返りの疑問/);
-      assert.match(sent.instructions, /nextLesson.*improvements.*振り返りの疑問/);
+      for (const rule of [/二軸/, /授業.*lesson/, /個別.*students/, /理解を深める/, /図を使って説明する/,
+        /ペアで話し合う/, /復習を充実させる/, /密度/, /lost.*misconception.*support/s, /plan/]) assert.match(sent.instructions, rule);
     }
+    if (kind === 'ask') assert.match(sent.instructions, /memo は、前に作った準備メモです/);
     if (kind === 'student') {
       assert.match(sent.instructions, /findings.*振り返りとまちがえた問題から読み取れること/);
       assert.match(sent.instructions, /tasks.*まちがえた問題と段階の低い項目/);
@@ -246,7 +247,7 @@ test('項目・週・授業と振り返りの人数・合計文字数の上限�
 function checkSchema(schema, sample, name) {
   if (Array.isArray(sample)) {
     assert.equal(schema.type, 'array');
-    const min = { reviewQuestions: LIMITS.reviewQuestionsMin, tasks: LIMITS.tasksMin };
+    const min = { steps: 1, tasks: LIMITS.tasksMin };
     assert.equal(schema.minItems, min[name] ?? 0);
     assert.equal(schema.maxItems, name === 'evidence' ? LIMITS.out.evidenceMax : LIMITS.out[name]);
     checkSchema(schema.items, sample[0] ?? '');
@@ -257,8 +258,8 @@ function checkSchema(schema, sample, name) {
     assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(sample).sort());
     for (const [key, value] of Object.entries(sample)) checkSchema(schema.properties[key], value, key);
   } else {
-    assert.equal(schema.type, 'string');
-    if (name === 'kind') assert.deepEqual(schema.enum, ['fact', 'guess']);
+    assert.equal(schema.type, name === 'minutes' ? 'integer' : 'string');
+    if (name === 'kind') assert.deepEqual(schema.enum, sample === 'lost' ? ['lost', 'misconception', 'support'] : ['fact', 'guess']);
   }
 }
 
@@ -494,8 +495,8 @@ test('授業1001件でも最新の振り返りを3種類とも送って根拠に
     const { key, lesson } = (data.context ?? data).reflections[0];
     assert.equal(lesson, 1000);
     assert.match(key, /:1000$/);
-    const field = kind === 'ask' ? 'answer' : 'findings';
-    const raw = { ...results[kind], [field]: [{ ...finding, kind: 'fact', evidence: [key] }] };
+    const field = kind === 'class' ? 'lesson' : kind === 'ask' ? 'answer' : 'findings';
+    const raw = { ...results[kind], [field]: [{ ...(kind === 'class' ? results.class.lesson[0] : { ...finding, kind: 'fact' }), evidence: [key] }] };
     assert.deepEqual(cleanResult(kind, raw, data)[field][0], raw[field][0]);
     assert.match(evidenceLink(key).label, /授業1001）/);
     assert.equal((await send({ payload: { token, kind, data } })).status, 200, kind);
@@ -513,5 +514,23 @@ test('授業番号は鍵・振り返り・授業の一覧で9999まで受け付�
     row[field] = value;
     await fails({ payload: { token, kind: 'class', data } }, 400, 'bad');
     row[field] = before;
+  }
+});
+
+test('予定と準備メモは許した欄だけを渡し、長すぎる文や伏せていない文を断る', async () => {
+  const memo = { ...results.class, plan: '光', people: 1, v: 2 };
+  const payload = { token, kind: 'ask', data: { ...ask, memo } };
+  for (const request of [{ ...body, data: { ...body.data, plan: '光' } }, payload]) {
+    const { calls } = await send({ payload: request });
+    const sent = JSON.parse(JSON.parse(calls[1].options.body).input);
+    assert.equal((sent.memo ?? sent).plan, '光');
+    if (sent.memo) {
+      assert.equal(sent.memo.students[0].seen, '例');
+      assert.doesNotMatch(JSON.stringify(sent.memo), /evidence|people|"v"/);
+    }
+  }
+  for (const text of ['s99-111', '0123456789', 'a@example.test', 'あ'.repeat(601)]) {
+    await fails({ payload: { ...body, data: { ...body.data, plan: text } } }, 400, 'bad', 0);
+    await fails({ payload: { ...payload, data: { ...ask, memo: { ...memo, summary: [text] } } } }, 400, 'bad', 0);
   }
 });

@@ -448,3 +448,19 @@ test('質問の書き込みに失敗したら古い質問を整理しない', as
   await assert.rejects(repo.saveChat('c', 'u', { id: 'q-a', at: 1, question: '問', answer }), { kind: 'denied' });
   assert.deepEqual(calls, ['put']);
 });
+
+test('クラスの旧形式と準備メモを読み、人数や予定が不正な版2は読まない', async () => {
+  const { repo, data, writes } = setup();
+  const args = ['class', 'c', 'light'];
+  const result = { v: 2, people: 1, plan: '光', truncated: false, summary: ['例'], lesson: [], improvements: [], students: [] };
+  for (const value of [draft.result, result]) {
+    await repo.saveAi(...args, { ...draft, result: value });
+    const [path, row] = writes.at(-1);
+    data[path] = row;
+    assert.deepEqual(await repo.loadAi(...args), { ...draft, result: value });
+  }
+  for (const bad of [{ people: '1' }, { plan: '光'.repeat(301) }]) {
+    data[writes.at(-1)[0]].result = JSON.stringify({ ...result, ...bad });
+    assert.equal(await repo.loadAi(...args), null);
+  }
+});

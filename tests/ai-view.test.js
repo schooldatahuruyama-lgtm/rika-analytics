@@ -18,6 +18,8 @@ const old = { createdAt: Date.now(), model: '見本', result: {
   nextLesson: [], reviewQuestions: [], improvements: []
 } };
 
+const reply = { model: '今回の答え', result: { summary: ['光'], lesson: [], improvements: [], students: [] } };
+
 async function page(options = {}) {
   const root = setupDom();
   document.body = document.createElement('body');
@@ -65,7 +67,7 @@ for (const change of ['単元', 'ホーム', '生徒', '同じ画面の更新'])
     await draw(sid);
     const load = source.loadAi;
     source.loadAi = () => new Promise(resolve => { finish = resolve; });
-    source.ai.request = async () => { calls++; return old; };
+    source.ai.request = async () => { calls++; return reply; };
     const pending = get(label).events.click();
     source.loadAi = load;
     if (change === '単元') state.unitId = 'force';
@@ -136,19 +138,19 @@ test('小窓と同じ物を一度だけ送り、更新をまたいで元の単�
   assert.equal(calls[0], preview);
   state.unitId = 'force';
   await draw();
-  finish(old);
+  finish(reply);
   await pending;
   assert.deepEqual(saved.slice(0, 3), ['class', 'class1', 'light']);
-  assert.doesNotMatch(root.textContent, /前の結果/);
+  assert.doesNotMatch(root.textContent, /今回の答え/);
 });
 
 test('保存できなくても結果を文字で残す', async () => {
   const { root, source, draw, get } = await page();
-  source.ai.request = async () => old;
+  source.ai.request = async () => ({ ...old, result: { findings: old.result.findings, tasks: [], talk: [], feedback: {} } });
   source.saveAi = async () => { throw { kind: 'denied' }; };
-  await draw();
-  await get(make).events.click();
-  await draw();
+  await draw('s99-001');
+  await get('この生徒の課題と振り返りのまとめを作る').events.click();
+  await draw('s99-001');
   assert.match(root.textContent, /保存できませんでした/);
   assert.match(root.textContent, /［推定］<b>前の結果<\/b>/);
   assert.ok(!root.querySelector('b'));
@@ -179,9 +181,13 @@ test('作り直しを断ると送らず、各失敗でも元の結果が残る',
 });
 
 test('質問を先に出し、復習問題と根拠を開いたまま見せる', async () => {
-  const { root, draw, get } = await page();
+  const { root, draw, get, source } = await page();
+  await source.saveAi('class', 'class1', 'light', { ...old, result: {
+    reviewQuestions: [{ question: '光は？', answer: '直進', conceptKey: 'c:light/straight' }],
+    findings: [{ kind: 'fact', text: '疑問', evidence: ['r:1番:0'] }],
+    nextLesson: [{ text: '作図' }], improvements: [{ text: '板書' }]
+  } });
   await draw();
-  await get(make).events.click();
   assert.match(root.textContent, /［事実］/);
   assert.ok(root.querySelector('a').getAttribute('href').startsWith('#/concept/'));
   assert.ok(root.querySelectorAll('a').some(a => a.getAttribute('href').startsWith('#/student/')));
@@ -337,11 +343,11 @@ test('送信中に組を変えても元の組だけに保存する', async () =>
   state.classId = 'class2';
   state.classData = await source.loadClass('class2');
   await draw();
-  finish(old);
+  finish(reply);
   await pending;
   assert.ok(await source.loadAi('class', 'class1', 'light'));
   assert.equal(await source.loadAi('class', 'class2', 'light'), null);
-  assert.doesNotMatch(root.textContent, /前の結果/);
+  assert.doesNotMatch(root.textContent, /今回の答え/);
 });
 
 for (const change of ['別の先生', 'ログアウト', '同じ先生で再ログイン']) {
@@ -361,7 +367,7 @@ for (const change of ['別の先生', 'ログアウト', '同じ先生で再ロ�
       if (change === '同じ先生で再ログイン') uid = 'a';
     }
     await draw();
-    finish(old);
+    finish(reply);
     await pending;
     assert.equal(await source.loadAi('class', 'class1', 'light'), null);
     assert.doesNotMatch(root.textContent, /前の結果|聞いています/);
@@ -491,7 +497,7 @@ test('作り直しの途中で別の案が保存されたら今回の答えは�
   globalThis.confirm = () => true;
   source.ai.request = async () => {
     await source.saveAi(...args, { ...old, createdAt: old.createdAt + 1, model: '別の案' });
-    return { ...old, model: '今回の答え' };
+    return reply;
   };
   await get('作り直す').events.click();
   await draw();
@@ -535,12 +541,12 @@ test('保存直前に読み直せなければ答えを残し、保存せずに�
   let writes = 0;
   source.ai.request = async () => {
     source.loadAi = async () => { throw new Error(); };
-    return old;
+    return reply;
   };
   source.saveAi = () => { writes++; };
   await get(make).events.click();
   assert.equal(writes, 0);
-  assert.match(root.textContent, /前の結果/);
+  assert.match(root.textContent, /今回の答え/);
   assert.ok(get('読み直す'));
 });
 
@@ -653,7 +659,7 @@ test('個別の小窓は授業の日付・名前・記号と空欄も残す', as
   await pending;
 });
 
-test('AI の根拠から生徒や項目を開き、答えを開いた位置にもどる', async t => {
+test('AI の根拠から生徒や項目を開き、案を開いた位置にもどる', async t => {
   const root = setupDom();
   document.body = document.createElement('body');
   globalThis.location = { search: '?demo=1', hash: '#/ai' };
@@ -669,13 +675,18 @@ test('AI の根拠から生徒や項目を開き、答えを開いた位置に�
   assert.ok(dialog.open);
   button(dialog, '送る').events.click();
   await pending;
+  type(root.querySelector('main textarea'), '疑問は？');
+  const ask = button(root, show).events.click();
+  await tick();
+  button(document.body.querySelectorAll('dialog').at(-1), '送る').events.click();
+  await ask;
   function follow(link) {
     location.hash = link.getAttribute('href');
     events.hashchange();
   }
   for (const prefix of ['#/student/', '#/concept/']) {
-    const answer = root.querySelector('main details');
-    assert.equal(answer.querySelector('summary').textContent, '答えを見る');
+    const answer = root.querySelectorAll('main details').at(-1);
+    assert.match(answer.querySelector('summary').textContent, /教材・授業方法の改善案/);
     answer.open = true;
     window.scrollY = 520;
     follow(root.querySelectorAll('main a').find(a => a.getAttribute('href').startsWith(prefix)));
@@ -685,6 +696,6 @@ test('AI の根拠から生徒や項目を開き、答えを開いた位置に�
     follow(back);
     assert.equal(location.hash, '#/ai');
     assert.equal(window.scrollY, 520);
-    assert.ok(root.querySelector('main details').open);
+    assert.ok(root.querySelectorAll('main details').at(-1).open);
   }
 });
