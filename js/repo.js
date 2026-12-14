@@ -73,7 +73,6 @@ export function mapActions(write, now) {
   };
 }
 
-const reviewKey = key => typeof key === 'string' && /^[a-z]{1,20}-[0-9]{1,2}$/.test(key);
 const chatKey = id => typeof id === 'string' && /^q-[a-z0-9]{1,40}$/.test(id);
 const modelName = model => typeof model === 'string' && /^.{0,100}$/s.test(model);
 const shortText = (text, max) => typeof text === 'string' && text.length <= max;
@@ -86,12 +85,6 @@ function aiPath(scope, id, unitId) {
 function chatPath(classId, unitId) {
   if (!validKey(classId) || !validKey(unitId)) throw new SourceError('server');
   return 'analytics/ai/chat/' + classId + '/' + unitId;
-}
-
-function readReview(value) {
-  const { state, note } = table(value);
-  if (!['adopted', 'rejected'].includes(state) || (note !== undefined && !shortText(note, CONFIG.ai.noteMax))) return null;
-  return note ? { state, note } : { state };
 }
 
 function readResult(text) {
@@ -136,25 +129,12 @@ export function aiActions(net) {
       const result = readResult(row.result);
       if (!result || !modelName(row.model) || !Number.isInteger(row.createdAt)
         || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
-      const review = {};
-      for (const [key, value] of Object.entries(table(row.review))) {
-        const item = readReview(value);
-        if (reviewKey(key) && item) review[key] = item;
-      }
-      return { createdAt: row.createdAt, model: row.model, result, review };
+      return { createdAt: row.createdAt, model: row.model, result };
     }),
     saveAi: asSource((scope, id, unitId, { createdAt, model, result }) => {
       const path = aiPath(scope, id, unitId);
       if (!Number.isFinite(createdAt) || !modelName(model)) throw new SourceError('server');
       return net.put(path, { createdAt, model, result: resultText(result) });
-    }),
-    saveReview: asSource((scope, id, unitId, key, value) => {
-      if (!reviewKey(key)) throw new SourceError('server');
-      const path = aiPath(scope, id, unitId) + '/review/' + key;
-      if (value === null) return net.remove(path);
-      const review = readReview(value);
-      if (!review) throw new SourceError('server');
-      return net.put(path, review);
     }),
     loadChat: asSource(loadChat),
     saveChat: asSource(async (classId, unitId, entry) => {

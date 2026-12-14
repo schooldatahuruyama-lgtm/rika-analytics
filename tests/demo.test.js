@@ -129,28 +129,44 @@ test('練習の AI は送信せず、3 種類とも渡した根拠だけを使�
     const { result, model } = await source.ai.request(kind, data);
     assert.ok(model && result);
     assert.deepEqual(cleanResult(kind, result, data), result);
-    assert.ok((result.findings ?? result.answer)[0].evidence.length);
+    assert.doesNotMatch(JSON.stringify(result), /理解以上の割合が/);
+    if (result.findings) {
+      const keys = data.reflections.map(r => r.key);
+      assert.ok(result.findings.every(f => f.evidence.length && f.evidence.every(k => keys.includes(k))));
+    } else assert.ok(result.answer[0].evidence.length);
     if (kind === 'class') {
-      assert.deepEqual(result.findings.map(f => f.kind), ['fact', 'fact', 'guess']);
+      assert.ok(result.findings.length);
       assert.equal(result.reviewQuestions[0].conceptKey, data.problems[0].concept);
     }
   }
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('練習の案・判断・質問は作り直した source に残らない', async () => {
+test('練習のまとめは疑問がある振り返りから 2 件まで引用し、振り返りがなければ空', async () => {
+  const source = createDemoSource({ now, demoDelayMs: 0 });
+  const concepts = [{ key: 'c:a', title: '光', score: 50, understoodRate: 50 }];
+  for (const kind of ['class', 'student']) {
+    const reflections = ['', 'なぜ曲がる？', '光'.repeat(40), 'ほかの疑問'].map((question, i) =>
+      ({ key: 'r:生徒A:' + i, question }));
+    const { result } = await source.ai.request(kind, { concepts, reflections });
+    assert.deepEqual(result.findings.filter(f => f.kind === 'fact'), [
+      { kind: 'fact', evidence: [reflections[1].key], text: '『なぜ曲がる？』という疑問が書かれています。' },
+      { kind: 'fact', evidence: [reflections[2].key], text: '『' + '光'.repeat(30) + '』という疑問が書かれています。' }
+    ]);
+    assert.deepEqual((await source.ai.request(kind, { concepts, reflections: [] })).result.findings, []);
+  }
+});
+
+test('練習の案・質問は作り直した source に残らない', async () => {
   const source = createDemoSource({ now });
   const args = ['student', 'a', 'u'];
   const draft = { createdAt: now(), model: '見本', result: { tasks: [] } };
-  const value = { state: 'adopted', note: '次回' };
+  assert.equal(source.saveReview, undefined);
   const entry = { id: 'q-1', at: now(), question: '問', answer: { answer: [] } };
   await source.saveAi(...args, draft);
-  await source.saveReview(...args, 'tasks-0', value);
   await source.saveChat('c', 'u', entry);
-  assert.deepEqual(await source.loadAi(...args), { ...draft, review: { 'tasks-0': value } });
+  assert.deepEqual(await source.loadAi(...args), draft);
   assert.deepEqual(await source.loadChat('c', 'u'), [entry]);
-  await source.saveAi(...args, draft);
-  assert.deepEqual((await source.loadAi(...args)).review, {});
   const next = createDemoSource({ now });
   assert.equal(await next.loadAi(...args), null);
   assert.deepEqual(await next.loadChat('c', 'u'), []);

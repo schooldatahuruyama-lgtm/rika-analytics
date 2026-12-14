@@ -335,30 +335,31 @@ test('先生の確認前の世代と生の鍵を整理に渡し、世代は一�
 const draft = { createdAt: 12, model: '見本', result: { findings: [] } };
 const answer = { answer: [{ kind: 'guess', text: '図にしてみましょう', evidence: [] }] };
 
-test('AI の案を一度で置きかえ、判断は別に書いて消せる', async () => {
+test('AI の案を一度で置きかえ、判断の保存機能は持たない', async () => {
   const { repo, writes } = setup();
   const path = 'analytics/ai/class/c/light';
   await repo.saveAi('class', 'c', 'light', { ...draft, review: { old: true } });
   assert.deepEqual(writes, [[path, { ...draft, result: JSON.stringify(draft.result) }]]);
-  await repo.saveReview('class', 'c', 'light', 'findings-0', { state: 'adopted', note: '' });
-  await repo.saveReview('class', 'c', 'light', 'findings-0', null);
-  assert.deepEqual(writes.slice(1), [[path + '/review/findings-0', { state: 'adopted' }], [path + '/review/findings-0']]);
+  assert.equal(repo.saveReview, undefined);
 });
 
-test('生徒の案は読める判断だけを返し、壊れた JSON は null', async () => {
+test('生徒の案は以前の印を無視して読み、壊れた JSON は null', async () => {
   const path = 'analytics/ai/student/a/light';
-  const { repo, data } = setup();
+  const { repo, data, writes } = setup();
   assert.equal(await repo.loadAi('student', 'a', 'light'), null);
   const review = { 'tasks-0': { state: 'rejected', note: '次回' } };
   data[path] = { ...draft, result: JSON.stringify(draft.result), review: {
     ...review, bad: { state: 'adopted' }, 'tasks-1': { state: 'bad' }, 'tasks-2': null
   } };
-  assert.deepEqual(await repo.loadAi('student', 'a', 'light'), { ...draft, review });
+  const before = structuredClone(data[path]);
+  assert.deepEqual(await repo.loadAi('student', 'a', 'light'), draft);
+  assert.deepEqual(data[path], before);
+  assert.deepEqual(writes, []);
   data[path].result = '{';
   assert.equal(await repo.loadAi('student', 'a', 'light'), null);
 });
 
-test('不正な鍵・判断・長すぎる案は読み書きしない', async () => {
+test('不正な鍵・長すぎる案は読み書きしない', async () => {
   const { repo, calls, writes } = setup();
   for (const id of ['a.', '/', '#', '$', '[', ']', '', 42]) {
     await assert.rejects(repo.loadAi('class', id, 'u'), { kind: 'server' });
@@ -366,8 +367,6 @@ test('不正な鍵・判断・長すぎる案は読み書きしない', async ()
     await assert.rejects(repo.loadChat('c', id), { kind: 'server' });
   }
   await assert.rejects(repo.loadAi('chat', 'c', 'u'), { kind: 'server' });
-  await assert.rejects(repo.saveReview('class', 'c', 'u', 'tasks-100', null), { kind: 'server' });
-  await assert.rejects(repo.saveReview('class', 'c', 'u', 'tasks-1', { state: 'bad' }), { kind: 'server' });
   await assert.rejects(repo.saveChat('c', 'u', { id: 'q-X', at: 1, question: '問', answer }), { kind: 'server' });
   const result = { text: 'a'.repeat(CONFIG.ai.resultMaxChars) };
   await assert.rejects(repo.saveAi('class', 'c', 'u', { ...draft, result }), { kind: 'server' });
@@ -396,22 +395,17 @@ test('規則で断られたら denied、保存後の整理の失敗は無視す�
   await repo.saveChat('c', 'u', { id: 'q-a', at: 1, question: '問', answer });
 });
 
-test('モデル名・メモ・質問の上限までは保存し、超えたら書かない', async () => {
+test('モデル名・質問の上限までは保存し、超えたら書かない', async () => {
   const { repo, writes } = setup();
   const args = ['student', 'a', 'u'];
   const model = 'あ'.repeat(100);
-  const note = 'い'.repeat(CONFIG.ai.noteMax);
   const question = 'う'.repeat(CONFIG.ai.questionMax);
-  const review = { state: 'rejected', note };
   const entry = { id: 'q-a', at: 1, question, answer };
   await repo.saveAi(...args, { ...draft, model });
-  await repo.saveReview(...args, 'tasks-0', review);
   await repo.saveChat('c', 'u', entry);
   await assert.rejects(repo.saveAi(...args, { ...draft, model: model + 'あ' }), { kind: 'server' });
-  await assert.rejects(repo.saveReview(...args, 'tasks-0', { ...review, note: note + 'い' }), { kind: 'server' });
   await assert.rejects(repo.saveChat('c', 'u', { ...entry, question: question + 'う' }), { kind: 'server' });
-  assert.equal(writes.length, 3);
-  assert.deepEqual(writes[1], ['analytics/ai/student/a/u/review/tasks-0', review]);
+  assert.equal(writes.length, 2);
 });
 
 test('古い質問を消せなくても新しい質問の保存は成功する', async () => {

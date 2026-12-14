@@ -11,8 +11,8 @@ export function clearSession(store) {
 
 const readError = '保存した結果を読めませんでした。';
 const saveError = '保存できませんでした（規則の追加がまだかもしれません。docs/setup/rules.md）';
-const buttons = { class: 'クラスの分析を作る', student: 'この生徒の AI の案を作る', ask: '送る内容を見る' };
-const headings = { class: 'クラスの分析', student: 'AI の案', ask: '質問する' };
+const buttons = { class: '復習問題と振り返りのまとめを作る', student: 'この生徒の課題と振り返りのまとめを作る', ask: '送る内容を見る' };
+const headings = { class: '復習問題と振り返りのまとめ', student: 'AI の案', ask: '質問する' };
 
 // ストアの state は切り替え時に書き換わるので、依頼先と名簿を先に取り出す。
 function box(ctx, kind, sid) {
@@ -22,6 +22,7 @@ function box(ctx, kind, sid) {
   const ask = kind === 'ask';
   const title = el('h2', {}, headings[kind]);
   const panel = el('section', { class: 'ai-box' }, title,
+    ask && el('p', {}, '例: 屈折でつまずいている生徒に、次の 10 分で何をすればいい？'),
     el('p', {}, 'これは AI の案です。まちがいがあることがあります。元の記録も確かめてください。'),
     source?.demo && el('p', { class: 'demo' }, '練習モードの見本です。外へは送っていません。'));
   const start = el('button', { 'data-focus-key': 'ai:' + kind, onClick: send }, buttons[kind]);
@@ -37,7 +38,7 @@ function box(ctx, kind, sid) {
   const session = pages.get(store);
   const current = () => pages.get(store) === session && source.uid?.() === uid;
   const { boxes } = session;
-  const page = boxes.get(key) ?? { loadState: 'idle', question: '', history: [], drafts: new Map() };
+  const page = boxes.get(key) ?? { loadState: 'idle', question: '', history: [] };
   boxes.set(key, page);
   const shown = () => current() && page.panel?.isConnected;
   const numberOf = student => analysis.students.find(s => s.sid === student)?.number;
@@ -71,9 +72,9 @@ function box(ctx, kind, sid) {
     alert.textContent = page.error ?? '';
   }
 
-  function resultBox(stored, options) {
+  function resultBox(stored) {
     try {
-      return renderResult(kind, stored, options);
+      return renderResult(kind, stored, { students: analysis.students, sid });
     } catch {
       return el('p', { role: 'alert' }, '保存した結果を出せませんでした。作り直してください。');
     }
@@ -81,16 +82,19 @@ function box(ctx, kind, sid) {
 
   function update(focus, closed = false) {
     controls();
-    const options = { students: analysis.students, sid, onReview, drafts: page.drafts, disabled: !!page.busy || !!page.unsaved };
+    const open = new Set([...output.querySelectorAll('details')].filter(d => d.open).map(d => d.getAttribute('data-open-key')));
     if (ask) {
-      output.replaceChildren(...page.history.map(entry => el('div', { class: 'lesson' },
+      const rows = page.history.map(entry => el('div', { class: 'lesson' },
         el('strong', {}, '先生: ', entry.question, entry.unsaved && '（保存できていません）'), el('div', {}, 'AI: ',
-          resultBox({ id: entry.id, result: entry.answer }, options)))));
-    } else if (page.stored) {
-      const open = new Set([...output.querySelectorAll('details')].filter(d => d.open).map(d => d.getAttribute('data-open-key')));
-      output.replaceChildren(resultBox(page.stored, options));
-      for (const d of output.querySelectorAll('details')) d.open = open.has(d.getAttribute('data-open-key'));
-    } else output.replaceChildren();
+          resultBox({ id: entry.id, result: entry.answer }))));
+      const older = rows.splice(CONFIG.ai.chatShow);
+      const key = 'ai:ask:older';
+      if (older.length) rows.push(el('details', { 'data-open-key': key },
+        el('summary', { 'data-focus-key': key }, '前の質問を見る（', older.length, ' 件）'), older));
+      output.replaceChildren(...rows);
+    } else if (page.stored) output.replaceChildren(resultBox(page.stored));
+    else output.replaceChildren();
+    for (const d of output.querySelectorAll('details')) d.open = open.has(d.getAttribute('data-open-key'));
     if (focus && (closed || document.activeElement === document.body)) {
       const target = [...panel.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focus);
       target?.focus({ preventScroll: true });
@@ -115,7 +119,6 @@ function box(ctx, kind, sid) {
   }
 
   function replaceResult(stored) {
-    if (!stored || page.unsaved || stored.createdAt !== page.stored?.createdAt) page.drafts.clear();
     page.stored = stored;
     page.unsaved = false;
     page.loadState = stored ? 'found' : 'empty';
@@ -139,30 +142,6 @@ function box(ctx, kind, sid) {
     }
   }
 
-  async function onReview(key, value) {
-    if (page.busy || page.unsaved || !current()) return;
-    begin('save');
-    try {
-      const latest = await source.loadAi(kind, id, unitId);
-      if (!current()) return;
-      if (!latest || latest.createdAt !== page.stored.createdAt) {
-        replaceResult(latest);
-        page.error = 'ほかの所で作り直されていました。新しい結果を出しました。';
-        return;
-      }
-      await source.saveReview(kind, id, unitId, key, value);
-      page.stored.review ??= {};
-      if (value) page.stored.review[key] = value;
-      else delete page.stored.review[key];
-      page.drafts.delete(key);
-      page.error = '';
-    } catch {
-      page.error = saveError;
-    } finally {
-      end();
-    }
-  }
-
   async function send() {
     if (start.disabled || page.busy || !current()) return;
     const createdAt = page.stored?.createdAt;
@@ -177,7 +156,7 @@ function box(ctx, kind, sid) {
           page.error = 'ほかの所で作られた案がありました。それを出しました。作り直すときは、もう一度押してください。';
           return;
         }
-        if (latest && !confirm('今の結果と、採用・却下の印が消えます。作り直しますか？')) return;
+        if (latest && !confirm('今の結果が消えます。作り直しますか？')) return;
         page.busy = 'confirm';
         page.update();
       }
@@ -262,14 +241,7 @@ export function studentBox(ctx, sid) {
 
 export function render(root, ctx) {
   const { index, classId, analysis } = ctx.state;
-  const analysisBox = box(ctx, 'class');
-  const ask = box(ctx, 'ask');
-  const jump = el('button', { 'data-focus-key': 'ai:jump-ask', onClick: () => {
-    ask.scrollIntoView({ block: 'start' });
-    const question = ask.querySelector('textarea');
-    if (question && !question.disabled) question.focus({ preventScroll: true });
-  } }, '質問へ進む');
   root.replaceChildren(el('div', { class: 'dashboard' },
     el('h2', {}, 'AI の案（', index.classes[classId].name, '・', analysis.unit.title, '）'),
-    jump, analysisBox, ask));
+    box(ctx, 'ask'), box(ctx, 'class')));
 }

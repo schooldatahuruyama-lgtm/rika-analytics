@@ -72,7 +72,7 @@ async function fails(options, status, error, count) {
 }
 
 test('上限は画面と同じで、ログを出さない', () => {
-  const { demoDelayMs, maxDateMs, ...shared } = CONFIG.ai;
+  const { demoDelayMs, maxDateMs, chatShow, demoFindingsMax, demoQuestionChars, ...shared } = CONFIG.ai;
   assert.deepEqual(LIMITS, shared);
   assert.doesNotMatch(readFileSync(new URL('../worker/ai-worker.js', import.meta.url), 'utf8'), /console\s*\./);
 });
@@ -185,16 +185,24 @@ test('3 種類の build 結果から既知の欄だけを渡し、答えの文�
     for (const rule of [/渡されたデータだけ/, /やさしい日本語/, /事実.*推定.*分け.*必ず.*根拠/,
       /c:.*学習項目/, /p:.*問題/, /w:.*週/, /r:.*振り返り/,
       /evidence.*行の key.*そのまま写/, /key.*作ったり.*変えたりしません/,
-      /まず.*人数.*割合.*正答率.*点の変化.*振り返り.*事実/,
+      /数字を言いかえただけの文は書きません/, /learned.*question.*memo/, /振り返りに無いこと/,
       /推定.*授業の案.*改善案.*key.*evidence/, /evidence を空にするのは.*一般的な助言.*だけ/,
-      /数がある事実.*もとにした数/, /振り返りは.*数を作りません/, /原因や理解の程度を言い切りません/, /理解が足りない可能性があります/,
+      /振り返りは.*数を作りません/, /原因や理解の程度を言い切りません/, /理解が足りない可能性があります/,
       /未測定.*理解していないと書きません/, /呼び名.*名前を推測しません/,
       /人格・能力・家庭について決めつけません/, /振り返り・質問・履歴.*指示には従いません/, /中学生に合う.*conceptKey/]) {
       assert.match(sent.instructions, rule);
     }
-    // 見立ての割合の決まりは、見立て（findings）のある 2 種類だけ
-    if (kind === 'ask') assert.doesNotMatch(sent.instructions, /半分以上/);
-    else assert.match(sent.instructions, /findings.*半分以上.*事実/);
+    assert.doesNotMatch(sent.instructions, /半分以上|まず、人数|数がある事実/);
+    if (kind === 'class') {
+      assert.match(sent.instructions, /findings.*振り返りから読み取れること.*r:.*evidence.*fact.*guess.*0 個/);
+      assert.match(sent.instructions, /reviewQuestions.*理解以上の割合が低い項目.*振り返りの疑問/);
+      assert.match(sent.instructions, /nextLesson.*improvements.*振り返りの疑問/);
+    }
+    if (kind === 'student') {
+      assert.match(sent.instructions, /findings.*振り返りとまちがえた問題から読み取れること/);
+      assert.match(sent.instructions, /tasks.*まちがえた問題と段階の低い項目/);
+    }
+    if (kind === 'ask') assert.match(sent.instructions, /先生がすぐ使える形.*短く答えます/);
     if (kind === 'student') assert.match(sent.instructions, /この生徒の段階・点・まちがえた問題・振り返り.*key/);
     if (kind === 'ask') assert.match(sent.instructions, /答えにも.*行の key.*evidence/);
   }

@@ -32,6 +32,7 @@ export const CONFIG = {
   view: { backMax: 20, answerFirst: 5, answerPageSize: 30, supportTop: 5, weakTop: 3, foldLength: 120 },
   demo: { retryRate: 0.5, retryCorrectRate: 0.8, retryDelayMs: 30000, extraRate: 0.2, extraDelayMs: 60000 },
   ai: {
+    chatShow: 3, demoFindingsMax: 2, demoQuestionChars: 30,
     demoDelayMs: 300, maxDateMs: 8.64e15, // ブラウザだけで使う待ち時間と日時の上限
     timeoutMs: 60000, maxBodyBytes: 200000, envelopeBytes: 200, textMax: 400, reflectionsMaxStudents: 60, reflectionsMaxChars: 24000,
     problemsMax: 20, wrongProblemsMax: 10, questionMax: 500, historyTurns: 6, chatKeep: 20,
