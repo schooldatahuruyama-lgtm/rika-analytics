@@ -97,5 +97,5 @@ export function axisText(result) {
   }
   // 文の中に呼び名や根拠の鍵がまぎれた場合もコピーしない。
   return lines.join('\n').replace(/r:[^:\s]+:\d+|[cpw]:[\w./-]+/g, '')
-    .replace(/[0-9０-９]+\s*番/g, 'ある生徒');
+    .replace(/[0-9０-９]+\s*番(?!目(?!線))/g, 'ある生徒');
 }

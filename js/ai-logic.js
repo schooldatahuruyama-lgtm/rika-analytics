@@ -28,27 +28,36 @@ export function maskText(text, { names = [] } = {}) {
   return hideText(text, names);
 }
 
-function hideText(text, names, labels, history = false) {
+function hideText(text, names, labels, stored = '') {
   if (typeof text !== 'string' || !text) return '';
   // 照合用の文字だけ半角にし、伏せない部分は元の表記を残す。
   const plain = plainText(text);
-  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}|(?:\d{1,2}|[a-z])\s*年\s*(?:\d{1,2}|[a-z])\s*組|[a-z]\s*組|\d{1,2}\s*組(?=\s*\d{1,2}\s*番(?!目))|(?<!\d)(\d{1,2})\s*番(?!目)/gi;
+  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}|(?:\d{1,3}|[a-z])\s*年\s*(?:\d{1,3}|[a-z])\s*組|[a-z]\s*組|\d{1,3}\s*組\s*\d{1,3}\s*番(?!目(?!線))|(?<!\d)(\d{1,3})\s*番(?!目(?!線))/gi;
   const spans = [];
   for (const match of plain.matchAll(pattern)) {
     const [value, number] = match;
     let replacement = '（番号）';
     if (number) replacement = '（番）';
     else if (value.includes('@')) replacement = '（メール）';
-    else if (value.endsWith('組')) replacement = '（組）';
+    else if (value.includes('組')) replacement = '（組）';
     else if (/^s/i.test(value)) replacement = '（ID）';
     spans.push({ start: match.index, end: match.index + value.length, replacement, number });
   }
+  for (const match of plain.matchAll(/出席番号[\sはが:=]*(\d{1,3})(?!\d)/g)) {
+    const end = match.index + match[0].length;
+    spans.push({ start: end - match[1].length, end, replacement: '（番）' });
+  }
   // 保存時に付けた番号は「目」の前でも残さない。全角の数字は照合用に半角になっている。
-  if (history) {
+  if (stored) {
     for (const match of plain.matchAll(/(\d(?:\s*\d)*)\s*番/g)) {
       // 問題番号などがつながった古い履歴は、末尾から出席番号を推測しない。
-      const digits = match[1].replace(/\s/g, '');
-      spans.push({ start: match.index, end: match.index + match[0].length,
+      // 旧履歴の全角で一桁ずつ区切った「番目」だけは従来の扱いを保つ。
+      const original = text.slice(match.index, match.index + match[1].length);
+      const end = match.index + match[0].length;
+      const ordinal = stored === 'question' && /^[０-９](?:\s+[０-９])+$/.test(original)
+        && plain.startsWith('目', end) && !plain.startsWith('目線', end);
+      const digits = ordinal ? match[1].replace(/\s/g, '') : match[1];
+      spans.push({ start: match.index, end,
         replacement: '（番）', number: /^\d{1,3}$/.test(digits) ? digits : null });
     }
   }
@@ -72,7 +81,7 @@ function hideText(text, names, labels, history = false) {
     }
     // 表示名との重なりで末尾が変わる場合も、呼び名と英数字の連結を避ける。
     if (number && labels && offset === end && !/[a-z0-9]/i.test(plain.charAt(end))) {
-      result += labels.get(String(Number(number))) ?? (history ? '（番）' : 'ある生徒');
+      result += labels.get(String(Number(number))) ?? (stored ? '（番）' : 'ある生徒');
     } else {
       result += replacement;
     }
@@ -230,8 +239,7 @@ export function buildClassData({ analysis, classData, index, config = CONFIG, ra
     ...reflectionsOf(a, lessons, labels, ai, names)
   };
   if (book.truncated) data.truncated = true;
-  // 保存した案と同じく、3 桁の出席番号も予定に残さない。
-  const masked = maskText(plan, { names }).replace(/(?<![0-9０-９])[0-9０-９]{3}\s*番(?!目)/g, '（番）').trim();
+  const masked = maskText(plan, { names }).trim();
   if (masked) data.plan = cut(masked, ai.planMax);
   if (masked.length > ai.planMax) data.truncated = true;
   const request = finish(data, ai, a.overview.measured);
@@ -299,7 +307,8 @@ function answerText(answer, hide, max) {
 const studentKinds = ['lost', 'misconception', 'support'];
 
 // 保存した結果から質問に使う文だけを選び、番号を今回の呼び名に戻す。
-function memoData(memo, hide, ai) {
+function memoData(memo, names, sent, labels, ai) {
+  const hide = value => hideText(value, names, labels, 'memo');
   const { out } = ai;
   const text = value => cut(hide(value), out.textMax);
   const rows = (row, field) => {
@@ -314,11 +323,13 @@ function memoData(memo, hide, ai) {
       steps: rows(row, 'steps').map(step => words(step, ['teacher', 'students']))
     })),
     improvements: rows(memo, 'improvements').map(row => words(row, ['target', 'change', 'reason'])),
-    students: rows(memo, 'students').filter(row => studentKinds.includes(own(row, 'kind'))).map(row => ({
-      ...words(row, ['student', 'seen', 'action']), kind: row.kind
-    }))
+    students: rows(memo, 'students').flatMap(row => {
+      const student = sent.get(own(row, 'sid'));
+      if (!student || !studentKinds.includes(own(row, 'kind'))) return [];
+      return [{ student, ...words(row, ['seen', 'action']), kind: row.kind }];
+    })
   };
-  const plan = cut(hide(own(memo, 'plan')), ai.planMax);
+  const plan = cut(maskText(own(memo, 'plan'), { names }), ai.planMax);
   if (plan) data.plan = plan;
   return data;
 }
@@ -332,21 +343,24 @@ export function buildAskData({ classRequest, question, history = [], numberOf, i
   // 質問の分で振り返りが減ったら、残った生徒だけで呼び名を付け直す。
   while (true) {
     const sent = new Set(context.reflections.map(r => r.student));
-    const labels = new Map();
+    const labels = new Map(), memoLabels = new Map(), sentBySid = new Map();
     for (const [sid, label] of Object.entries(classRequest.labels.bySid)) {
       if (!sent.has(label)) continue;
+      sentBySid.set(sid, label);
       const n = numberOf?.(sid);
-      if (n != null) labels.set(String(n), label);
+      if (n == null) continue;
+      labels.set(String(n), label);
+      if (own(memo?.roster, n) === sid) memoLabels.set(String(n), label);
     }
-    const hide = text => hideText(text, names, labels, true);
+    const hide = text => hideText(text, names, labels, 'answer');
     const prompt = cut(hideText(question, names, labels).trim(), ai.questionMax);
     if (!prompt) return null;
     const turns = recent.map(turn => ({
-      question: cut(hide(turn.question), ai.questionMax),
+      question: cut(hideText(turn.question, names, labels, 'question'), ai.questionMax),
       answer: answerText(turn.answer, hide, ai.historyAnswerMax)
     }));
     const data = { context, question: prompt, history: turns };
-    if (own(memo, 'v') === ai.memoVersion) data.memo = memoData(memo, hide, ai);
+    if (own(memo, 'v') === ai.memoVersion) data.memo = memoData(memo, names, sentBySid, memoLabels, ai);
     const count = context.reflections.length;
     if (!fitBody(data, ai)) return null;
     if (count === context.reflections.length) return { data, labels: { ...classRequest.labels, sent } };
@@ -464,7 +478,7 @@ export function toStored(result, labels, numberOf) {
     if (!/^生徒[A-Z]{1,2}$/.test(label) || !sent.has(label)) return null;
     const sid = own(labels.byLabel, label);
     const n = sid == null ? null : numberOf?.(sid);
-    return n == null ? null : n + '番';
+    return n != null && /^\d{1,3}$/.test(n) ? n + '番' : null;
   }
   function storedKey(key) {
     if (!key.startsWith('r:')) return key;
@@ -482,7 +496,9 @@ export function toStored(result, labels, numberOf) {
     }
     if (field === 'evidence') return value.map(storedKey).filter(Boolean);
     if (field === 'students' && Array.isArray(value)) {
-      return value.filter(row => numberLabel(row.student)).map(row => replace(row));
+      return value.filter(row => numberLabel(row.student)).map(row => ({
+        ...replace(row), sid: labels.byLabel[row.student]
+      }));
     }
     if (Array.isArray(value)) return value.map(item => replace(item));
     if (value && typeof value === 'object') {
@@ -493,6 +509,13 @@ export function toStored(result, labels, numberOf) {
     return value;
   }
   const stored = replace(result);
+  if (Array.isArray(stored?.students)) {
+    stored.roster = {};
+    for (const label of sent) {
+      const number = numberLabel(label);
+      if (number) stored.roster[number.slice(0, -1)] = labels.byLabel[label];
+    }
+  }
   // 文字列だけを渡すのは保存用の質問。変換で長くなった呼び名は丸ごと外す。
   if (typeof stored !== 'string' || stored.length <= CONFIG.ai.questionMax) return stored;
   const max = CONFIG.ai.questionMax;

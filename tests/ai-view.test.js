@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupDom } from './helpers/dom.js';
 import { analyze } from '../js/analysis.js';
+import { aiActions } from '../js/repo.js';
 import { CONFIG } from '../js/config.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
 import * as ai from '../js/views/ai.js';
@@ -701,7 +702,7 @@ test('AI の根拠から生徒や項目を開き、案を開いた位置にも�
 });
 
 const memo = {
-  v: 2, plan: '鏡を使う', people: 4, truncated: true, summary: ['角度に疑問'],
+  v: 2, roster: { 1: 's99-001', 2: 's99-002', 99: 's99-099' }, plan: '鏡を使う', people: 4, truncated: true, summary: ['角度に疑問'],
   lesson: [
     { title: '屈折', why: '角度の疑問', prep: '法線の図', ask: 'どの線？', check: '角の位置',
       steps: [{ teacher: '図を示す', students: '線を引く', minutes: 3 }, { teacher: '比べる', students: '', minutes: 2 }],
@@ -710,9 +711,9 @@ const memo = {
   ],
   improvements: [{ target: '板書', change: '色を変える', reason: '区別するため', evidence: ['c:light/straight'] }],
   students: [
-    { student: '99番', kind: 'support', seen: '', action: '図を渡す', evidence: [] },
-    { student: '1番', kind: 'lost', seen: '疑問が残る可能性', action: '', evidence: ['r:1番:0'] },
-    { student: '2番', kind: 'misconception', seen: '向きに迷う可能性', action: '向きを聞く', evidence: [] }
+    { student: '99番', sid: 's99-099', kind: 'support', seen: '', action: '図を渡す', evidence: [] },
+    { student: '1番', sid: 's99-001', kind: 'lost', seen: '疑問が残る可能性', action: '', evidence: ['r:1番:0'] },
+    { student: '2番', sid: 's99-002', kind: 'misconception', seen: '向きに迷う可能性', action: '向きを聞く', evidence: [] }
   ]
 };
 
@@ -724,7 +725,7 @@ test('予定を更新後も保ち、小窓で確かめた文と振り返りの�
   const plan = field(root, 'plan');
   assert.equal(+plan.getAttribute('maxlength'), CONFIG.ai.planMax);
   assert.equal(plan.getAttribute('aria-label'), '次の授業の予定（書かなくてもよい）');
-  type(plan, '全反射へ 1年1組 3番 s99-003');
+  type(plan, '全反射へ 1年1組 3番 s99-003 3番目線 2組103番 出席番号は12');
   await draw();
   assert.equal(field(root, 'plan').value, plan.value);
   const pending = get(make).events.click();
@@ -737,8 +738,10 @@ test('予定を更新後も保ち、小窓で確かめた文と振り返りの�
   button(dialog, '送る').events.click();
   await pending;
   assert.ok(dialog.textContent.includes(data.plan));
+  assert.match(data.plan, /（番）目線 （組） 出席番号は（番）$/);
   const { result } = await source.loadAi('class', 'class1', 'light');
-  assert.deepEqual(result, { ...reply.result, v: 2, people: new Set(data.reflections.map(r => r.student)).size,
+  assert.equal(Object.keys(result.roster).length, result.people);
+  assert.deepEqual(result, { ...reply.result, roster: result.roster, v: 2, people: new Set(data.reflections.map(r => r.student)).size,
     plan: data.plan, truncated: data.truncated });
   assert.ok(!field(root, 'plan').disabled);
 });
@@ -747,7 +750,7 @@ test('二軸の順、時間、空欄、名簿のリンク、重複しない参�
   const { root, draw, source } = await page();
   await source.saveAi('class', 'class1', 'light', { ...old, result: memo });
   await draw();
-  assert.match(root.textContent, /に作成（見本）予定: 鏡を使う/);
+  assert.match(root.textContent, /に作成（見本）.*予定: 鏡を使う/);
   const axes = root.querySelectorAll('.axis');
   assert.deepEqual(axes.map(a => a.tag), ['section', 'section']);
   const [lesson, students] = axes;
@@ -766,7 +769,7 @@ test('二軸の順、時間、空欄、名簿のリンク、重複しない参�
   assert.equal(students.querySelector('a').getAttribute('href'), '#/student/s99-001');
   assert.equal(students.querySelector('a').dataset.focusKey, 'ai:student:s99-001');
   assert.deepEqual(students.querySelectorAll('a').map(a => a.textContent), ['1番', '2番']);
-  assert.match(students.textContent, /99番手立て: 図を渡す/);
+  assert.match(students.textContent, /（今はこのクラスにいない生徒）手立て: 図を渡す/);
   assert.equal(detail(root, 'ai:class:refs').querySelector('summary').textContent, '参考にした記録（2 件）');
 });
 
@@ -837,7 +840,8 @@ test('質問に保存済みの新形式だけを添え、小窓で全文を見�
   assert.ok(preview.open);
   assert.equal(sent.memo.plan, '鏡を使う');
   assert.match(sent.memo.students[0].student, /^生徒[A-Z]+$/);
-  assert.doesNotMatch(dialog.textContent, /未送信/);
+  assert.doesNotMatch(dialog.textContent, /未送信|roster|sid|s99-/);
+  assert.doesNotMatch(JSON.stringify(sent), /roster|"sid"|s99-/);
   function check(value) {
     if (typeof value === 'object') Object.values(value).forEach(check);
     else assert.ok(preview.textContent.includes(value || '（空欄）'), value);
@@ -880,4 +884,35 @@ test('質問は初回の読みこみを待ち、保存に失敗した案は送�
   await get('作り直す').events.click();
   await ask();
   assert.deepEqual(previews.at(-1).memo.summary, reply.result.summary);
+});
+
+test('以前の3番の行と根拠を新しい3番に結びつけず、付け直しを知らせる', async () => {
+  for (const sid of ['転出', 's99-002', 's99-003', undefined]) {
+    const { root, draw, source } = await page();
+    const result = { ...memo, roster: sid ? { 3: sid } : undefined, lesson: [], improvements: [],
+      students: [{ ...memo.students[0], student: '3番', sid, evidence: ['r:3番:0'] }] };
+    await source.saveAi('class', 'class1', 'light', { ...old, result });
+    await draw();
+    const axis = root.querySelectorAll('.axis')[1];
+    const refs = detail(root, 'ai:class:refs');
+    assert.equal(axis.querySelector('a')?.textContent, sid === 's99-002' ? '2番' : sid === 's99-003' ? '3番' : undefined);
+    assert.equal(!!refs.querySelector('a'), sid === 's99-003');
+    if (sid !== 's99-003') assert.match(refs.textContent, /（番号が変わった生徒）の振り返り/);
+    assert.equal(root.textContent.includes('この準備メモを作ったあとで、出席番号が変わった生徒がいます。'), !!sid && sid !== 's99-003');
+  }
+});
+
+test('コピーでは順番を残し、目線の出席番号を外す', () => {
+  assert.match(view.axisText({ ...memo, summary: ['3番目の図、３番目線'] }), /3番目の図、ある生徒目線/);
+});
+
+test('壊れた版2は作り直しを案内し、質問に使わない', async () => {
+  let sent;
+  const { root, draw, source, get } = await page({ confirmSend(data) { sent = data; return false; } });
+  source.loadAi = aiActions({ get: () => ({ ...old, result: JSON.stringify({ ...memo, people: 999 }) }) }).loadAi;
+  await draw();
+  assert.match(root.textContent, /保存した結果を出せませんでした。作り直してください。/);
+  type(field(root, 'question'), '例');
+  await get(show).events.click();
+  assert.ok(!('memo' in sent));
 });

@@ -167,12 +167,15 @@ const groups = {
 };
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-function links(keys, focus, { students = [], sid }) {
+function links(keys, focus, { students = [], sid, roster }) {
   return keys.flatMap((key, i) => {
     const link = evidenceLink(key);
     if (link.type === 'reflection') {
       const [, label, lesson] = key.split(':');
       const id = label === 'この生徒' ? sid : students.find(s => s.label === label)?.sid;
+      if (roster && (!id || roster[label.slice(0, -1)] !== id)) {
+        return [i ? ' ／ ' : '', '（番号が変わった生徒）の振り返り'];
+      }
       if (id) link.route = routeHash('student', { sid: id });
       link.label = label + 'の振り返り（' + (Number(lesson) + 1) + ' 回目の授業）';
     }
@@ -220,15 +223,21 @@ function copyButton(result) {
 }
 
 function studentRow(row, students) {
-  const sid = students.find(s => s.label === row.student)?.sid;
+  const student = students.find(s => s.sid === row.sid);
   return el('div', { class: 'lesson' },
-    sid ? el('a', { href: routeHash('student', { sid }), 'data-focus-key': 'ai:student:' + sid }, row.student) : row.student,
+    student ? el('a', { href: routeHash('student', { sid: student.sid }), 'data-focus-key': 'ai:student:' + student.sid },
+      student.label) : '（今はこのクラスにいない生徒）',
     row.seen && el('div', {}, '見えること: ', row.seen), row.action && el('div', {}, '手立て: ', row.action));
 }
 
 function memoBody(result, options) {
   const { plan, people, truncated, summary, lesson, improvements, students } = result;
-  return el('div', {}, plan && el('p', {}, '予定: ', plan),
+  const roster = result.roster ?? {};
+  const changed = Object.entries(roster).some(([number, sid]) =>
+    !options.students.some(s => s.label === number + '番' && s.sid === sid));
+  return el('div', {},
+    changed && el('p', { role: 'alert' }, 'この準備メモを作ったあとで、出席番号が変わった生徒がいます。文の中の番号は、今の生徒とちがうことがあります。作り直してください。'),
+    plan && el('p', {}, '予定: ', plan),
     el('section', { class: 'axis' },
       el('h3', {}, '軸 1　次の授業に入れること'),
       el('h4', {}, `クラスのようす（振り返り ${people} 人分から）`),
@@ -247,7 +256,7 @@ function memoBody(result, options) {
         return rows.length ? [el('h4', {}, `${title}（${rows.length} 人）`), ...rows.map(row => studentRow(row, options.students))] : [];
       }),
       !students.length && el('p', {}, '振り返りからは、特に見ておきたい生徒は読み取れませんでした。')),
-    references([...lesson, ...improvements, ...students], 'ai:class:refs', options));
+    references([...lesson, ...improvements, ...students], 'ai:class:refs', { ...options, roster }));
 }
 
 export function renderResult(kind, stored, options) {

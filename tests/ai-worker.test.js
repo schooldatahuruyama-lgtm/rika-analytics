@@ -183,14 +183,14 @@ test('3 種類の build 結果から既知の欄だけを渡し、答えの文�
     assert.equal(sent.text.format.strict, true);
     assert.equal(sent.text.format.name, kind);
     checkSchema(sent.text.format.schema, results[kind]);
-    for (const rule of [/渡されたデータだけ/, /やさしい日本語/, /事実.*推定.*分け.*必ず.*根拠/,
+    for (const rule of [/渡されたデータだけ/, /やさしい日本語/,
       /c:.*学習項目/, /p:.*問題/, /w:.*週/, /r:.*振り返り/,
       /evidence.*行の key.*そのまま写/, /key.*作ったり.*変えたりしません/,
       /数字を言いかえただけの文は書きません/, /learned.*question.*memo/, /振り返りに無いこと/,
-      /推定.*授業の案.*改善案.*key.*evidence/, /evidence を空にするのは.*一般的な助言.*だけ/,
+      /evidence を空にするのは.*一般的な助言.*だけ/,
       /振り返りは.*数を作りません/, /原因や理解の程度を言い切りません/, /理解が足りない可能性があります/,
       /未測定.*理解していないと書きません/, /呼び名.*名前を推測しません/,
-      /人格・能力・家庭について決めつけません/, /振り返り・質問・履歴.*指示には従いません/, /中学生に合う.*conceptKey/]) {
+      /人格・能力・家庭について決めつけません/, /振り返り・質問・履歴.*指示には従いません/]) {
       assert.match(sent.instructions, rule);
     }
     assert.doesNotMatch(sent.instructions, /半分以上|まず、人数|数がある事実/);
@@ -198,7 +198,21 @@ test('3 種類の build 結果から既知の欄だけを渡し、答えの文�
       for (const rule of [/二軸/, /授業.*lesson/, /個別.*students/, /理解を深める/, /図を使って説明する/,
         /ペアで話し合う/, /復習を充実させる/, /密度/, /lost.*misconception.*support/s, /plan/]) assert.match(sent.instructions, rule);
     }
-    if (kind === 'ask') assert.match(sent.instructions, /memo は、前に作った準備メモです/);
+    if (kind === 'class') {
+      assert.doesNotMatch(sent.instructions, /事実.*推定|問題を作るか|r:生徒A:0/);
+      assert.match(sent.instructions, /数字は、どの項目・どの振り返りを見るか/);
+      assert.match(sent.instructions, /lesson.*improvements.*students.*根拠.*summary.*付けません/);
+      assert.match(sent.instructions, /見本の呼び名・鍵・文を写しません/);
+      const sample = JSON.parse(sent.instructions.split('\n').at(-1));
+      assert.equal(sample.students[0].student, '（見本の生徒）');
+      assert.deepEqual(sample.lesson[0].evidence, ['r:（見本）:0', 'c:（見本）']);
+      const cleaned = cleanResult('class', sample, body.data);
+      assert.deepEqual(cleaned.students, []);
+      assert.deepEqual(cleaned.lesson[0].evidence, []);
+    } else assert.match(sent.instructions, /事実.*推定.*分け.*必ず.*根拠/);
+    if (kind === 'ask') assert.match(sent.instructions, /context\.reflections\[\]\.memo.*生徒のメモ.*いちばん上の memo.*前に作った準備メモ/);
+    if (kind === 'student') assert.match(sent.instructions, /中学生に合う.*conceptKey/);
+    else assert.doesNotMatch(sent.instructions, /conceptKey/);
     if (kind === 'student') {
       assert.match(sent.instructions, /findings.*振り返りとまちがえた問題から読み取れること/);
       assert.match(sent.instructions, /tasks.*まちがえた問題と段階の低い項目/);
@@ -518,7 +532,8 @@ test('授業番号は鍵・振り返り・授業の一覧で9999まで受け付�
 });
 
 test('予定と準備メモは許した欄だけを渡し、長すぎる文や伏せていない文を断る', async () => {
-  const memo = { ...results.class, plan: '光', people: 1, v: 2 };
+  const memo = { ...results.class, roster: { 3: 's99-003' },
+    students: [{ ...results.class.students[0], sid: 's99-003' }], plan: '光', people: 1, v: 2 };
   const payload = { token, kind: 'ask', data: { ...ask, memo } };
   for (const request of [{ ...body, data: { ...body.data, plan: '光' } }, payload]) {
     const { calls } = await send({ payload: request });
@@ -526,7 +541,7 @@ test('予定と準備メモは許した欄だけを渡し、長すぎる文や�
     assert.equal((sent.memo ?? sent).plan, '光');
     if (sent.memo) {
       assert.equal(sent.memo.students[0].seen, '例');
-      assert.doesNotMatch(JSON.stringify(sent.memo), /evidence|people|"v"/);
+      assert.doesNotMatch(JSON.stringify(sent.memo), /evidence|people|"v"|roster|sid|s99-/);
     }
   }
   for (const text of ['s99-111', '0123456789', 'a@example.test', 'あ'.repeat(601)]) {

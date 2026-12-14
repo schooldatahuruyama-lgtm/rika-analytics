@@ -464,3 +464,23 @@ test('クラスの旧形式と準備メモを読み、人数や予定が不正�
     assert.equal(await repo.loadAi(...args), null);
   }
 });
+
+test('版2の人数、各欄、対応表と生徒IDを読み込み時に確かめる', async () => {
+  const { repo, data } = setup();
+  const student = { student: '3番', sid: 'a', kind: 'lost', seen: '例', action: '', evidence: [] };
+  const step = { teacher: '例', students: '', minutes: 1 };
+  const lesson = { title: '図', why: '', prep: '', ask: '', check: '', evidence: [], steps: [step] };
+  const result = { v: 2, people: 1, plan: '', roster: { 3: 'a' }, summary: [], lesson: [lesson], improvements: [], students: [student] };
+  function load(change) {
+    data['analytics/ai/class/c/light'] = { ...draft, result: JSON.stringify({ ...result, ...change }) };
+    return repo.loadAi('class', 'c', 'light');
+  }
+  assert.deepEqual((await load({})).result, result);
+  for (const bad of [{ people: 61 }, { summary: [1] }, { summary: Array(4).fill('例') }, { students: '例' },
+    { improvements: [{}] }, { lesson: undefined }, { roster: [] }, { roster: { '1234': 'a' } }, { roster: { 3: 'x'.repeat(101) } },
+    ...[{ sid: undefined }, { sid: 3 }, { sid: 'b' }, { kind: '他' }, { student: '生徒A' }, { evidence: [3] }]
+      .map(row => ({ students: [{ ...student, ...row }] })),
+    ...[null, [], [{ ...step, minutes: 51 }], [{ ...step, minutes: 1.5 }]].map(steps => ({ lesson: [{ ...lesson, steps }] }))]) {
+    assert.equal(await load(bad), null, JSON.stringify(bad));
+  }
+});

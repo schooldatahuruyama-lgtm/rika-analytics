@@ -113,8 +113,29 @@ function validChat({ id, at, question, answer }) {
 // 練習モードでは同じ形のデータをメモリだけに置く。
 export function aiActions(net) {
   function validMemo(scope, result) {
-    return scope !== 'class' || result?.v !== CONFIG.ai.memoVersion || (Number.isSafeInteger(result.people) && result.people >= 0
-      && shortText(result.plan, CONFIG.ai.planMax));
+    const { ai } = CONFIG;
+    if (scope !== 'class' || result?.v !== ai.memoVersion) return true;
+    const { out } = ai;
+    const count = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
+    const list = (rows, max, valid) => Array.isArray(rows) && rows.length <= max && rows.every(valid);
+    const text = value => typeof value === 'string';
+    const words = (row, fields) => fields.every(key => text(row?.[key]));
+    const evidence = row => list(row.evidence, out.evidenceMax, text);
+    const step = row => words(row, ['teacher', 'students']) && count(row.minutes, out.minutesMax);
+    const lesson = row => words(row, ['title', 'why', 'prep', 'ask', 'check']) && evidence(row)
+      && list(row.steps, out.steps, step) && row.steps.length > 0;
+    const improvement = row => words(row, ['target', 'change', 'reason']) && evidence(row);
+
+    // 対応表を保存する前の版2には、行の生徒IDもない。
+    const { roster } = result;
+    if (roster !== undefined && (table(roster) !== roster || !list(Object.entries(roster), ai.reflectionsMaxStudents,
+      ([number, sid]) => /^\d{1,3}$/.test(number) && validKey(sid)))) return false;
+    const student = row => words(row, ['student', 'seen', 'action']) && evidence(row)
+      && ['lost', 'misconception', 'support'].includes(row.kind) && /^\d{1,3}番$/.test(row.student)
+      && (roster === undefined ? row.sid === undefined : validKey(row.sid) && roster[row.student.slice(0, -1)] === row.sid);
+    return count(result.people, ai.reflectionsMaxStudents) && shortText(result.plan, ai.planMax)
+      && list(result.summary, out.summary, text) && list(result.lesson, out.lesson, lesson)
+      && list(result.improvements, out.improvements, improvement) && list(result.students, out.students, student);
   }
 
   async function loadChat(classId, unitId) {
@@ -129,10 +150,14 @@ export function aiActions(net) {
   }
 
   return {
-    loadAi: asSource(async (scope, id, unitId) => {
+    loadAi: asSource(async (scope, id, unitId, onInvalid) => {
       const row = table(await net.get(aiPath(scope, id, unitId)));
       const result = readResult(row.result);
-      if (!result || !validMemo(scope, result) || !modelName(row.model) || !Number.isInteger(row.createdAt)
+      if (!validMemo(scope, result)) {
+        onInvalid?.();
+        return null;
+      }
+      if (!result || !modelName(row.model) || !Number.isInteger(row.createdAt)
         || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
       return { createdAt: row.createdAt, model: row.model, result };
     }),

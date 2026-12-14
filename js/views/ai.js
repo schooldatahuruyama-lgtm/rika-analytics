@@ -9,6 +9,7 @@ export function clearSession(store) {
   pages.delete(store);
 }
 
+const invalidResult = '保存した結果を出せませんでした。作り直してください。';
 const readError = '保存した結果を読めませんでした。';
 const saveError = '保存できませんでした（規則の追加がまだかもしれません。docs/setup/rules.md）';
 const buttons = { class: '準備メモを作る', student: 'この生徒の課題と振り返りのまとめを作る', ask: '送る内容を見る' };
@@ -89,7 +90,7 @@ function box(ctx, kind, sid) {
     try {
       return renderResult(kind, stored, { students: analysis.students, sid });
     } catch {
-      return el('p', { role: 'alert' }, '保存した結果を出せませんでした。作り直してください。');
+      return el('p', { role: 'alert' }, invalidResult);
     }
   }
 
@@ -158,7 +159,7 @@ function box(ctx, kind, sid) {
       if (ask) {
         page.history = await source.loadChat(classId, unitId);
         page.loadState = page.history.length ? 'found' : 'empty';
-      } else replaceResult(await source.loadAi(kind, id, unitId));
+      } else replaceResult(await source.loadAi(kind, id, unitId, () => { page.error = invalidResult; }));
     } catch {
       page.loadState = 'failed';
       page.error = ask ? '保存した質問を読めませんでした。' : readError;
