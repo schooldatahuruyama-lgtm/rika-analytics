@@ -1,5 +1,6 @@
 import { CONFIG } from './config.js';
-import { CONCEPTS } from './map-data.js';
+import { parseRoute } from './router.js';
+import { CONCEPTS, conceptByKey } from './map-data.js';
 
 const mapOrder = new Map(CONCEPTS.map((c, i) => [c.key, i]));
 const date = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -41,8 +42,8 @@ export function groupTrace(traceOfStudent, concepts) {
 }
 
 export function gapLabel(gap) {
-  if (gap === 'over') return '自信が高い（自己評価 > 実際）';
-  if (gap === 'under') return '自信が低い（自己評価 < 実際）';
+  if (gap === 'over') return '自己評価のほうが高い（自己評価 > 解答からの点）';
+  if (gap === 'under') return '自己評価のほうが低い（自己評価 < 解答からの点）';
   return '';
 }
 
@@ -54,4 +55,14 @@ export function rikaStatus(classData, student) {
 export function studentTimeline(analysis, sid) {
   if (!Object.hasOwn(analysis.unitScores, sid)) return [];
   return analysis.weeks.map(({ end, scores }) => ({ end, score: scores[sid] }));
+}
+
+export function backLabel(hash, students) {
+  const { name, params } = parseRoute(hash);
+  if (name === 'student') {
+    const student = students.find(s => s.sid === params.sid);
+    return student ? student.label + 'の学習状況' : '前の画面';
+  }
+  if (name === 'concept') return conceptByKey(params.unitId + '/' + params.conceptId)?.title ?? '前の画面';
+  return { home: 'ホーム', growth: '成長と定着', map: '学習内容マップ', ai: 'AI の案' }[name];
 }

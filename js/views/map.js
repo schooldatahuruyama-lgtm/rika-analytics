@@ -86,7 +86,7 @@ function connections(ctx, c, save) {
       }
     }
     return item(a, other, false, el('button', {
-      onClick: remove, 'data-focus-key': focus,
+      class: 'secondary', onClick: remove, 'data-focus-key': focus,
       'aria-label': unitById(other.unitId).title + ' ' + other.title + ' とのつながりを消す'
     }, '消す'));
   }
@@ -181,7 +181,7 @@ export function render(root, ctx) {
     } catch {
       if (written) {
         edit.stale = ctx.state.index;
-        edit.error = '保存しましたが、新しい結果を読みこめませんでした。「更新」を押してください。';
+        edit.error = '保存しましたが、新しい結果を読みこめませんでした。「読み直す」を押してください。';
       } else {
         undo?.();
         edit.error = '保存できませんでした。通信と書きこみの許可を確かめてください。';

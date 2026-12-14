@@ -39,6 +39,7 @@ function box(ctx, kind, sid) {
   const { boxes } = session;
   const page = boxes.get(key) ?? { loadState: 'idle', question: '', history: [], drafts: new Map() };
   boxes.set(key, page);
+  const shown = () => current() && page.panel?.isConnected;
   const numberOf = student => analysis.students.find(s => s.sid === student)?.number;
   const build = () => sid ? buildStudentData({ analysis, classData, index, sid })
     : buildClassData({ analysis, classData, index });
@@ -100,14 +101,15 @@ function box(ctx, kind, sid) {
   function begin(action) {
     if (action !== 'load') page.focus = document.activeElement?.dataset.focusKey;
     page.busy = action;
+    page.panel = panel;
     page.update = update;
     update();
   }
   function end() {
-    if (!current()) return;
     const closed = page.busy === 'confirm';
     page.busy = null;
-    page.update(page.focus, closed);
+    if (shown()) page.update(page.focus, closed);
+    page.panel = null;
     page.focus = null;
     page.update = null;
   }
@@ -169,7 +171,7 @@ function box(ctx, kind, sid) {
     try {
       if (!ask) {
         const latest = await source.loadAi(kind, id, unitId);
-        if (!current()) return;
+        if (!shown()) return;
         if (latest?.createdAt !== createdAt || page.unsaved) {
           replaceResult(latest);
           page.error = 'ほかの所で作られた案がありました。それを出しました。作り直すときは、もう一度押してください。';
@@ -191,7 +193,8 @@ function box(ctx, kind, sid) {
         chars: JSON.stringify(data).length,
         truncated: (data.context ?? data).truncated
       };
-      if (!await (ctx.confirmSend ?? confirmSend)(data, info) || !current()) return;
+      if (!shown() || !await (ctx.confirmSend ?? confirmSend)(data, info)) return;
+      if (!shown()) return;
       page.error = '';
       page.busy = 'send';
       page.update();
@@ -244,7 +247,10 @@ function box(ctx, kind, sid) {
     }
   }
 
-  if (page.busy) page.update = update;
+  if (page.busy) {
+    page.panel = panel;
+    page.update = update;
+  }
   if (page.loadState === 'idle') load();
   else update();
   return panel;
@@ -256,7 +262,14 @@ export function studentBox(ctx, sid) {
 
 export function render(root, ctx) {
   const { index, classId, analysis } = ctx.state;
+  const analysisBox = box(ctx, 'class');
+  const ask = box(ctx, 'ask');
+  const jump = el('button', { 'data-focus-key': 'ai:jump-ask', onClick: () => {
+    ask.scrollIntoView({ block: 'start' });
+    const question = ask.querySelector('textarea');
+    if (question && !question.disabled) question.focus({ preventScroll: true });
+  } }, '質問へ進む');
   root.replaceChildren(el('div', { class: 'dashboard' },
     el('h2', {}, 'AI の案（', index.classes[classId].name, '・', analysis.unit.title, '）'),
-    box(ctx, 'class'), box(ctx, 'ask')));
+    jump, analysisBox, ask));
 }
