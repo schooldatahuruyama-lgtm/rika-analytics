@@ -36,20 +36,21 @@ export function demoResult(kind, data) {
   const { concepts = [], reflections = [] } = context;
   const student = kind === 'student';
   const field = student ? 'score' : 'understoodRate';
-  const [first, second] = concepts.filter(c => Number.isFinite(c[field]))
+  const [first] = concepts.filter(c => Number.isFinite(c[field]))
     .sort((a, b) => a[field] - b[field]);
-  const findings = [first, second].filter(Boolean).map(c => ({
-    kind: 'fact', evidence: [c.key],
-    text: '「' + c.title + '」は、' + (student ? c.score + ' 点です。' : '理解以上の割合が ' + c.understoodRate + '% です。')
+  const doubts = reflections.filter(r => r.question?.trim()).slice(0, CONFIG.ai.demoFindingsMax);
+  const findings = doubts.map(r => ({
+    kind: 'fact', evidence: [r.key],
+    text: '『' + [...r.question.trim()].slice(0, CONFIG.ai.demoQuestionChars).join('') + '』という疑問が書かれています。'
   }));
-  if (reflections.length) {
-    findings.push({ kind: 'guess', evidence: [reflections[0].key],
-      text: '振り返りをもとに、まだ気になることを聞いてみるとよいかもしれません。' });
-  }
-  const evidence = findings.flatMap(f => f.evidence);
   const topic = first ? '「' + first.title + '」' : '授業で気になったこと';
-  const suggestion = { text: topic + 'を図にして、ペアで説明し合ってみてはどうでしょうか。', evidence };
-  if (kind === 'ask') return { answer: [...findings, { kind: 'guess', ...suggestion }] };
+  const evidence = doubts.length ? doubts.map(r => r.key) : first ? [first.key] : [];
+  const suggestion = {
+    text: doubts.length ? '振り返りの疑問を板書し、ペアで図を描いて答えを説明し合いましょう。'
+      : topic + 'を図にして、ペアで説明し合いましょう。',
+    evidence
+  };
+  if (kind === 'ask') return { answer: [{ kind: 'guess', ...suggestion }] };
   if (student) {
     return {
       findings,
@@ -62,6 +63,8 @@ export function demoResult(kind, data) {
   return {
     findings, nextLesson: [suggestion],
     reviewQuestions: exercises(problems, concepts, 'reviewQuestions'),
-    improvements: [{ text: '図の横に、考えた理由を書く欄を作ってみてはどうでしょうか。', evidence }]
+    improvements: [{ text: doubts.length
+      ? '振り返りの疑問と、実験で分かったことを並べて書ける欄を作りましょう。'
+      : topic + 'の図の横に、考えた理由を書く欄を作りましょう。', evidence }]
   };
 }

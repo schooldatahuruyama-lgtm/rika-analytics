@@ -1,4 +1,4 @@
-import { CONFIG, stageInfo } from '../config.js';
+import { stageInfo } from '../config.js';
 import { evidenceLink } from '../ai-logic.js';
 import { routeHash } from '../router.js';
 import { formatDate, gapLabel } from '../view-logic.js';
@@ -132,12 +132,12 @@ export function confirmSend(data, info) {
 }
 
 const titles = {
-  findings: 'つまずきの見立て', nextLesson: '次の授業の案', reviewQuestions: 'クラス全体の復習問題',
+  findings: '振り返りから読み取れること', nextLesson: '次の授業の案', reviewQuestions: 'クラス全体の復習問題',
   improvements: '教材・授業方法の改善案', talk: '声かけの案', tasks: '個別の課題', feedback: 'フィードバックの下書き'
 };
 const groups = {
-  class: ['findings', 'nextLesson', 'reviewQuestions', 'improvements'],
-  student: ['findings', 'talk', 'tasks', 'feedback'], ask: ['answer']
+  class: ['reviewQuestions', 'findings', 'nextLesson', 'improvements'],
+  student: ['tasks', 'findings', 'talk', 'feedback'], ask: ['answer']
 };
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
@@ -158,40 +158,13 @@ function evidence(row, focus, { students = [], sid }) {
   }));
 }
 
-function reviewButtons(key, review, { onReview, drafts = new Map(), disabled = false }) {
-  let note;
-  function mark(state, label) {
-    const pressed = review?.state === state;
-    const button = el('button', { 'aria-pressed': pressed, 'data-focus-key': 'ai:' + state + ':' + key,
-      onClick: () => onReview(key, pressed ? null : { state, note: note?.value ?? '' }) }, label);
-    button.disabled = disabled;
-    return button;
-  }
-  const controls = el('div', { class: 'items ai-review' }, mark('adopted', '採用'), mark('rejected', '却下'));
-  if (!review) return controls;
-  note = el('input', { maxlength: CONFIG.ai.noteMax, 'data-focus-key': 'ai:note:' + key,
-    value: drafts.get(key) ?? review.note ?? '', onInput: () => {
-      drafts.set(key, note.value);
-      update();
-    } });
-  const save = el('button', { 'data-focus-key': 'ai:save:' + key,
-    onClick: () => onReview(key, { state: review.state, note: note.value }) }, 'メモを保存');
-  function update() {
-    note.disabled = disabled;
-    save.disabled = disabled || note.value === (review.note ?? '');
-  }
-  update();
-  controls.append(el('label', {}, 'メモ ', note), save);
-  return controls;
-}
-
 export function renderResult(kind, stored, options) {
-  const { createdAt, model, result, review } = stored;
+  const { createdAt, model, result } = stored;
   const ask = kind === 'ask';
   return el('div', {}, !ask && el('p', {}, formatDate(createdAt), ' ', time.format(createdAt), ' に作成（', model, '）'),
     groups[kind].map(group => {
       const items = group === 'feedback' ? [result.feedback] : result[group];
-      const rows = Array.isArray(items) && items.map((row, i) => {
+      const rows = (Array.isArray(items) ? items : []).map((row, i) => {
         if (!row || typeof row !== 'object') return null;
         const key = group.toLowerCase() + '-' + i;
         const focus = 'ai:' + (stored.id ?? kind) + ':' + key;
@@ -200,13 +173,15 @@ export function renderResult(kind, stored, options) {
           row.question ? el('div', {}, '問い: ', row.question, el('details', { 'data-open-key': focus },
             el('summary', { 'data-focus-key': focus }, '答えを見る'), '答え: ', row.answer))
             : el('div', { class: 'note' }, fact && (row.kind === 'fact' ? '［事実］' : '［推定］'), row.text),
-          evidence(row, focus, options),
-          !ask && reviewButtons(key, review?.[key], options));
+          evidence(row, focus, options));
       });
-      if (group === 'reviewQuestions' && rows) {
-        const key = 'ai:class:reviewquestions';
+      if (group === 'findings' && !rows.length) {
+        return el('div', {}, el('h3', {}, titles[group]), el('p', {}, '振り返りからは、まだ読み取れませんでした。'));
+      }
+      if (group === 'nextLesson' || group === 'improvements') {
+        const key = 'ai:class:' + group;
         return el('details', { 'data-open-key': key },
-          el('summary', { 'data-focus-key': key }, `${titles[group]}（${rows.length} 問）`), rows);
+          el('summary', { 'data-focus-key': key }, `${titles[group]}（${rows.length} 件）`), rows);
       }
       return el('div', {}, !ask && el('h3', {}, titles[group]), rows);
     }));
