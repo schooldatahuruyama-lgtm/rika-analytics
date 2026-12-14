@@ -12,8 +12,8 @@ export function stackedBarParts(counts, order) {
   });
 }
 
-export function stackedBar(counts) {
-  const label = STAGES.map(s => `${s.label} ${counts[s.id] ?? 0} 人`).join('、');
+export function stackedBar(counts, { unit = '人' } = {}) {
+  const label = STAGES.map(s => `${s.label} ${counts[s.id] ?? 0} ${unit}`).join('、');
   const parts = stackedBarParts(counts, STAGES.map(s => s.id));
   // 未測定の部分には背景のしまを見せる
   return el('svg', { class: counts.unmeasured ? 'bar stage-unmeasured' : 'bar', role: 'img', 'aria-label': label },

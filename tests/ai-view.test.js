@@ -137,7 +137,14 @@ test('根拠・答え・印・メモを出し、保存失敗で印を戻し、�
   assert.match(root.textContent, /［事実］/);
   assert.ok(root.querySelector('a').getAttribute('href').startsWith('#/concept/'));
   assert.ok(root.querySelectorAll('a').some(a => a.getAttribute('href').startsWith('#/student/')));
-  assert.equal(root.querySelector('summary').textContent, '答えを見る');
+  assert.ok(!root.querySelector('input') && !get('メモを保存'));
+  assert.doesNotMatch(root.textContent, /メモを保存するには/);
+  const group = root.querySelector('details');
+  assert.equal(group.getAttribute('data-open-key'), 'ai:class:reviewquestions');
+  assert.equal(group.querySelector('summary').dataset.focusKey, 'ai:class:reviewquestions');
+  const answers = group.querySelectorAll('details summary');
+  assert.ok(answers.length && answers.every(n => n.textContent === '答えを見る'));
+  assert.equal(group.querySelector('summary').textContent, `クラス全体の復習問題（${answers.length} 問）`);
   const calls = [];
   source.saveReview = async (...args) => { calls.push(args); };
   await get('採用').events.click();
@@ -150,6 +157,7 @@ test('根拠・答え・印・メモを出し、保存失敗で印を戻し、�
   assert.deepEqual(calls.at(-1), ['class', 'class1', 'light', 'findings-0', { state: 'adopted', note: '次の時間' }]);
   await get('採用').events.click();
   assert.equal(calls.at(-1).at(-1), null);
+  assert.ok(!root.querySelector('input') && !get('メモを保存'));
   source.saveReview = async () => { throw { kind: 'denied' }; };
   await get('却下').events.click();
   assert.equal(get('却下').getAttribute('aria-pressed'), 'false');
@@ -275,7 +283,7 @@ test('描き直しでメモを保ち、別画面で作り直されたら古い�
   assert.equal(writes, 0);
   assert.match(root.textContent, /ほかの所で作り直されていました。新しい結果を出しました。/);
   assert.match(root.textContent, /新しい見本/);
-  assert.equal(root.querySelector('input').value, '');
+  assert.ok(!root.querySelector('input'));
   source.loadAi = async () => null;
   await get('採用').events.click();
   assert.equal(writes, 0);
@@ -532,8 +540,26 @@ test('作り直す前の読み取り失敗後、同じ案を読み直したと�
     source.loadAi = load;
     if (changed) await source.saveAi(...args, { ...old, createdAt: old.createdAt + 1 });
     await get('読み直す').events.click();
-    assert.equal(root.querySelector('input').value, changed ? '' : '編集中');
+    assert.equal(root.querySelector('input')?.value, changed ? undefined : '編集中');
     assert.equal(get('採用').getAttribute('aria-pressed'), String(!changed));
     assert.equal(calls, 0);
+  }
+});
+
+test('質問へ進むと質問の箱まで動き、入力できるときだけフォーカスする', async () => {
+  const { root, draw, get } = await page();
+  await draw();
+  const jump = get('質問へ進む');
+  assert.equal(jump.dataset.focusKey, 'ai:jump-ask');
+  const ask = root.querySelectorAll('.ai-box').at(-1);
+  const question = ask.querySelector('textarea');
+  for (const disabled of [false, true]) {
+    jump.focus();
+    question.disabled = disabled;
+    let scroll;
+    ask.scrollIntoView = options => { scroll = options; };
+    jump.events.click();
+    assert.deepEqual(scroll, { block: 'start' });
+    assert.equal(document.activeElement, disabled ? jump : question);
   }
 });

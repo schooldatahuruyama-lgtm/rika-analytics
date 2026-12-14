@@ -102,3 +102,42 @@ test('画面下の取り置き消去は確認してから行う', t => {
     assert.equal(calls, Number(ok));
   }
 });
+
+test('弱い項目と支援の候補を順に絞り、理由と人数を添える', () => {
+  const root = setupDom();
+  const data = { members: { a: 1 }, uids: { a: 'x' } };
+  const a = analyze({ classData: data, index, unitId: 'light', now: Date.now() });
+  a.weak = a.concepts.map((c, i) => ({ ...c, understoodRate: i }));
+  Object.assign(a.distribution[a.weak[0].key], { none: 2, partial: 1, unmeasured: 3 });
+  a.support = Array.from({ length: 7 }, (_, i) => ({ sid: 's' + i, label: i + 1 + '番', reasons: ['理由甲', '理由乙'] }));
+  a.selfEval.a.gap = 'over';
+  home.render(root, { state: { classData: data, analysis: a } });
+  const [weak, support, gaps, many] = root.querySelectorAll('.insight');
+  assert.equal(weak.querySelectorAll('a').length, 3);
+  assert.match(weak.querySelector('.lead').textContent, /理解以上 0%.*未理解 2 人・部分理解 1 人・未測定 3 人/);
+  assert.doesNotMatch(weak.textContent, / 0 人/);
+  const more = support.querySelector('details');
+  assert.equal(more.getAttribute('data-open-key'), 'support-more');
+  assert.equal(more.querySelector('summary').textContent, '残り 2 人を見る');
+  assert.equal(more.querySelector('summary').dataset.focusKey, 'support-more');
+  assert.deepEqual(more.querySelectorAll('a').map(n => n.textContent), ['6番', '7番']);
+  assert.equal(support.querySelectorAll('a').length, 7);
+  assert.equal(support.textContent.match(/理由甲。理由乙/g).length, 7);
+  assert.match(gaps.textContent, /（自己評価のほうが高い）/);
+  assert.match(many.textContent, /データ不足です。未理解ではありません/);
+  assert.ok(!root.querySelector('.dashboard').textContent.includes('記録と設定の確認'));
+  assert.equal(root.querySelectorAll('section').at(-1).querySelector('h2').textContent, '生徒 × 学習項目');
+});
+
+test('記録と設定だけを末尾にまとめ、教材が無い時も読みこみ失敗は上に残す', () => {
+  for (const unit of ['light', 'empty']) {
+    const root = render(unit);
+    const records = root.querySelectorAll('section').at(-1).querySelector('details');
+    assert.equal(records.getAttribute('data-open-key'), 'records');
+    assert.equal(records.querySelector('summary').dataset.focusKey, 'records');
+    assert.equal(records.querySelector('summary').textContent, '記録と設定の確認（4 件）');
+    assert.deepEqual(records.querySelectorAll('strong').map(n => n.textContent),
+      ['理科クエストを使っていません', 'マップに無い項目', '結べない単元', '読めなかった記録']);
+    assert.match(root.querySelector('.insights').textContent, /読みこめませんでした/);
+  }
+});

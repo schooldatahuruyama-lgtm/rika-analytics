@@ -11,8 +11,8 @@ const memo = '<img src=x>\n' + '文'.repeat(120);
 const index = { classes: { c: { name: '1組' } }, cloudMap: { unitOf: { u: 'light' } } };
 const classData = {
   members: { a: 1, b: 2 }, uids: { a: 'x' }, names: { a: '非表示の氏名' },
-  lessons: { l: { date: '2026-11-20', unitId: 'u' } },
-  records: { l: { a: { memo, learned: '文'.repeat(120), name: '非表示の氏名' } } },
+  lessons: { l: { date: '2026-11-20', unitId: 'u' }, empty: { date: '2026-11-21', unitId: 'u' } },
+  records: { empty: { a: { level: 4, learned: '　' } }, l: { a: { memo, learned: '文'.repeat(120), name: '非表示の氏名' } } },
   logs: { a: { entries: Array.from({ length: 61 }, (_, i) => ({
     at: '2026-11-20T00:00:00Z', problemId: 'p' + i, correct: false,
     conceptId: ['reflect-law', 'mirror-image', 'focus', 'lens-image'][i % 4]
@@ -38,14 +38,18 @@ test('名簿外やマップ外の住所には案内を出す', () => {
 test('生徒の記述は文字のまま表示し、解答は30件ずつ増やす', () => {
   const root = render(student, { sid: 'a' });
   assert.match(root.querySelector('h2').textContent, /1番　a/);
-  assert.equal(root.querySelectorAll('details').length, 1);
+  assert.equal(root.querySelectorAll('.lesson details').length, 1);
   assert.equal(root.querySelector('details .note').textContent, memo);
   assert.ok(!root.querySelector('img'));
+  assert.match(root.textContent, /解答の一覧（全 61 件）/);
   const more = root.querySelector('button');
-  for (const count of [30, 60, 61]) {
+  for (const count of [5, 35, 61]) {
     assert.equal(root.querySelectorAll('.answers tbody tr').length, count);
     assert.equal(more.hidden, count === 61);
-    if (!more.hidden) more.events.click();
+    if (!more.hidden) {
+      assert.equal(more.textContent, `もっと見る（残り ${61 - count} 件）`);
+      more.events.click();
+    }
   }
 });
 
@@ -61,7 +65,8 @@ test('別単元の項目でもデータ不足と未理解を分け、つなが�
   const root = render(concept, { unitId: 'light', conceptId: 'reflect-law' }, 'force');
   const rows = root.querySelectorAll('.insight').map(n => n.textContent);
   assert.ok(rows.includes('未理解　1 人1番'));
-  assert.ok(rows.includes('データ不足　1 人2番'));
+  assert.ok(rows.some(row => row.includes('未測定　1 人') && row.includes('2番')));
+  assert.equal(root.querySelector('.insight small').textContent, '未理解ではありません');
   assert.match(root.querySelector('.distribution small').textContent, /未測定 .* 人/);
   assert.ok(root.querySelectorAll('a').every(n => n.dataset.focusKey));
 });
@@ -73,9 +78,10 @@ test('生徒と成長の画面で折れ線グラフだけを横に動かせる�
   }
 });
 
-test('成長と定着に週の人数と測定ずみの人数を出す', () => {
+test('成長と定着に週の件数と測定ずみの人数を出す', () => {
   const root = render(growth);
-  assert.match(root.querySelector('.week small').textContent, /未測定 12 人/);
+  assert.match(root.textContent, /週ごとの段階の数生徒 2 人 × 学習項目 8 個 ＝ 16 件を、段階ごとに数えています。/);
+  assert.match(root.querySelector('.week small').textContent, /未測定 12 件/);
   assert.match(root.textContent, /測定ずみ 1 人中 0 人/);
   assert.match(root.textContent, /データ不足/);
   assert.ok(root.querySelectorAll('a').every(n => n.dataset.focusKey));
@@ -96,15 +102,56 @@ test('自動更新で開いたメモと操作位置、解答の件数を保つ',
   root.querySelector('main button').events.click();
   const shown = root.querySelector('.answers tbody').childElementCount;
   window.scrollY = 240;
-  const before = root.querySelector('details');
+  const before = root.querySelector('.lesson details');
+  root.querySelectorAll('.evidence')[1].open = true;
   before.open = true;
   before.querySelector('summary').focus();
   await refresh();
-  const after = root.querySelector('details');
+  const after = root.querySelector('.lesson details');
   assert.notEqual(before, after);
   assert.ok(after.open);
+  const [first, second] = root.querySelectorAll('.evidence');
+  assert.ok(!first.open && second.open);
   assert.equal(document.activeElement, after.querySelector('summary'));
   assert.equal(document.activeElement.dataset.focusKey, 'note:lesson0:memo');
   assert.equal(window.scrollY, 240);
   assert.equal(root.querySelector('.answers tbody').childElementCount, shown);
+});
+
+test('判定の根拠は項目ごとに閉じ、項目へのリンクは中に置く', () => {
+  const root = render(student, { sid: 'a' });
+  assert.match(root.textContent, /単元の点 0 点（解答から計算）　自己評価の平均 100 点/);
+  assert.match(root.textContent, /項目を押すと、判定の根拠が出ます。/);
+  const items = root.querySelectorAll('details').filter(d => d.getAttribute('data-open-key').startsWith('evidence:'));
+  assert.equal(items.length, 8);
+  for (const d of items) {
+    const summary = d.querySelector('summary');
+    assert.ok(!d.open && !summary.querySelector('a') && summary.querySelector('.stage-cell'));
+    assert.equal(summary.dataset.focusKey, d.getAttribute('data-open-key'));
+    assert.equal(d.querySelector('a').textContent, 'この項目のクラスの様子を見る');
+    assert.equal(d.querySelector('a').dataset.focusKey, summary.dataset.focusKey.replace('evidence:', 'concept:'));
+  }
+});
+
+test('振り返りは記入した欄だけ出し、全部空なら記入なしを一度だけ出す', () => {
+  const [partial, empty] = render(student, { sid: 'a' }).querySelectorAll('.lesson');
+  assert.equal(empty.textContent, empty.querySelector('h3').textContent + '記入なし');
+  assert.equal(partial.querySelectorAll('.note').length, 2);
+  assert.doesNotMatch(partial.textContent, /疑問|記入なし/);
+  assert.match(partial.querySelector('h3').textContent, /自己評価 —/);
+});
+
+test('分布の次に段階別の生徒を出し、問題は先頭だけを見せる', () => {
+  const root = render(concept, { unitId: 'light', conceptId: 'reflect-law' });
+  const sections = root.querySelectorAll('section');
+  assert.match(sections[0].textContent, /クラスの分布/);
+  assert.deepEqual(sections.slice(1).map(n => n.querySelector('h2').textContent),
+    ['段階ごとの生徒', '問題ごとの 1 回目の正答率', 'つながりのある項目']);
+  const problems = sections[2];
+  assert.equal(problems.querySelector('tbody').childElementCount, 5);
+  const more = problems.querySelector('details');
+  assert.equal(more.getAttribute('data-open-key'), 'problems-more');
+  assert.equal(more.querySelector('summary').dataset.focusKey, 'problems-more');
+  assert.equal(more.querySelector('summary').textContent, '残り 11 問を見る');
+  assert.equal(more.querySelector('tbody').childElementCount, 11);
 });

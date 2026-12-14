@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupDom } from './helpers/dom.js';
-import { lineChart, stackedBarParts, linePoints } from '../js/lib/charts.js';
+import { lineChart, stackedBar, stackedBarParts, linePoints } from '../js/lib/charts.js';
 
 test('指定の順にすきまなく並べて合計 100%', () => {
   const parts = stackedBarParts({ a: 2, b: 1, c: 4 }, ['c', 'a', 'b']);
@@ -47,4 +47,11 @@ test('折れ線に横線と目もり、測定ずみの点の値を出す', () =>
   assert.equal(svg.querySelectorAll('line').length, 3);
   assert.deepEqual(svg.querySelectorAll('text').map(n => n.textContent).sort(),
     ['0', '50', '100', '100', '37', 'a', 'b', 'c'].sort());
+});
+
+test('分布の読み上げは既定で人、週の集計では件', () => {
+  setupDom();
+  const counts = { none: 2 };
+  assert.match(stackedBar(counts).getAttribute('aria-label'), /未理解 2 人/);
+  assert.match(stackedBar(counts, { unit: '件' }).getAttribute('aria-label'), /未理解 2 件/);
 });

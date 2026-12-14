@@ -1,4 +1,4 @@
-import { STAGES, stageInfo } from '../config.js';
+import { CONFIG, STAGES, stageInfo } from '../config.js';
 import { evidenceLines, rikaStatus } from '../view-logic.js';
 import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
@@ -13,32 +13,57 @@ function conceptLink(c, area) {
   return el('a', { 'data-focus-key': area + ':concept:' + c.key, href: routeHash('concept', { unitId, conceptId }) }, c.title);
 }
 
-function insights(a, classData) {
-  const row = (name, ...items) => el('div', { class: 'insight' },
+function row(name, ...items) {
+  return el('div', { class: 'insight' },
     el('strong', {}, name), el('div', { class: 'items' }, ...items));
+}
+
+function weakItems(a) {
+  if (!a.weak.length) return '測定ずみの人数が足りません';
+  return el('div', {}, a.weak.slice(0, CONFIG.view.weakTop).map((c, i) => {
+    const counts = a.distribution[c.key];
+    const stages = ['none', 'partial', 'unmeasured'].filter(id => counts[id])
+      .map(id => stageInfo(id).label + ' ' + counts[id] + ' 人');
+    return el('div', { class: i === 0 ? 'lead' : null }, conceptLink(c, 'weak'),
+      `　理解以上 ${c.understoodRate}%`, stages.length > 0 && '　' + stages.join('・'));
+  }));
+}
+
+function supportItems(support) {
+  const line = s => el('div', {}, studentLink(s, 'support'), '　', s.reasons.join('。'));
+  const rest = support.slice(CONFIG.view.supportTop);
+  return el('div', {}, support.slice(0, CONFIG.view.supportTop).map(line),
+    rest.length > 0 && el('details', { 'data-open-key': 'support-more' },
+      el('summary', { 'data-focus-key': 'support-more' }, `残り ${rest.length} 人を見る`), rest.map(line)));
+}
+
+function insights(a, classData) {
   const gaps = a.students.filter(s => a.selfEval[s.sid]?.gap);
-  const weak = a.weak[0];
-  const unused = a.students.filter(s => rikaStatus(classData, s) === 'unused');
   const unread = a.students.filter(s => rikaStatus(classData, s) === 'unread');
-  const reasons = a.support.length ? el('details', {},
-    el('summary', { 'data-focus-key': 'support-reasons' }, '理由を見る'),
-    a.support.map(s => el('p', {}, s.label + '　' + s.reasons.join('。')))) : null;
   return el('section', { class: 'insights' }, el('h2', {}, '今、確かめること'),
     a.concepts.length > 0 && [
-      row('要支援の候補', `${a.support.length} 人`, a.support.map(s => studentLink(s, 'support')), reasons),
-      row('クラスで弱い項目', weak ? conceptLink(weak, 'weak') : '測定ずみの人数が足りません',
-        weak && `（理解以上 ${weak.understoodRate}%）`),
+      row('クラスで弱い項目', weakItems(a)),
+      row(`要支援の候補（${a.support.length} 人）`, supportItems(a.support)),
       row('自己評価と差が大きい生徒', `${gaps.length} 人`,
-        gaps.map(s => studentLink(s, 'gap', a.selfEval[s.sid].gap === 'over' ? '（自信が高い）' : '（自信が低い）'))),
+        gaps.map(s => studentLink(s, 'gap', a.selfEval[s.sid].gap === 'over' ? '（自己評価のほうが高い）' : '（自己評価のほうが低い）'))),
       row('未測定が多い生徒', `${a.unmeasuredMany.length} 人`,
         a.unmeasuredMany.map(s => studentLink(s, 'many')), 'データ不足です。未理解ではありません')
     ],
-    unread.length > 0 && row('生徒の情報を読みこめませんでした', unread.map(s => studentLink(s, 'unread'))),
+    unread.length > 0 && row('生徒の情報を読みこめませんでした', unread.map(s => studentLink(s, 'unread'))));
+}
+
+function records(a, classData) {
+  const unused = a.students.filter(s => rikaStatus(classData, s) === 'unused');
+  const rows = [
     unused.length > 0 && row('理科クエストを使っていません', unused.map(s => studentLink(s, 'unused'))),
     a.unknownConcepts.length > 0 && row('マップに無い項目', a.unknownConcepts.join('、')),
     a.unmappedLessonUnits.length > 0 && row('結べない単元',
       el('a', { 'data-focus-key': 'map', href: routeHash('map') }, a.unmappedLessonUnits.map(u => u.name).join('、')), '対応が決まっていません'),
-    a.badLogs.length > 0 && row('読めなかった記録', a.badLogs.map(s => studentLink(s, 'bad', `（${s.count} 件）`))));
+    a.badLogs.length > 0 && row('読めなかった記録', a.badLogs.map(s => studentLink(s, 'bad', `（${s.count} 件）`)))
+  ].filter(Boolean);
+  if (!rows.length) return null;
+  return el('section', {}, el('details', { 'data-open-key': 'records' },
+    el('summary', { 'data-focus-key': 'records' }, `記録と設定の確認（${rows.length} 件）`), rows));
 }
 
 function overview(o) {
@@ -96,11 +121,16 @@ function heatmap(a, dialog) {
 }
 
 export function render(root, ctx) {
-  const a = ctx.state.analysis;
-  if (!a.students.length || !a.concepts.length) {
-    root.replaceChildren(el('section', {}, !a.students.length ? 'このクラスには生徒がいません'
-      : 'この単元は、理科クエストの教材がまだありません'));
-    if (a.students.length) root.append(insights(a, ctx.state.classData));
+  const { analysis: a, classData } = ctx.state;
+  if (!a.students.length) {
+    root.replaceChildren(el('section', {}, 'このクラスには生徒がいません'));
+    return;
+  }
+  const top = insights(a, classData);
+  const checks = records(a, classData);
+  if (!a.concepts.length) {
+    root.replaceChildren(el('section', {}, 'この単元は、理科クエストの教材がまだありません'), top);
+    if (checks) root.append(checks);
     return;
   }
 
@@ -115,11 +145,11 @@ export function render(root, ctx) {
     root.replaceChildren(el('div', { class: 'dashboard' }), dialog);
   }
   const left = root.querySelector('.heatmap')?.scrollLeft ?? 0;
-  const expanded = root.querySelector('details')?.open;
-  root.querySelector('.dashboard').replaceChildren(insights(a, ctx.state.classData),
+  const dashboard = root.querySelector('.dashboard');
+  dashboard.replaceChildren(top,
     ...(a.overview.rate === null ? [el('p', {}, 'この単元には、まだ解答のデータがありません。')] : []),
     el('div', { class: 'summary' }, overview(a.overview), distribution(a)), heatmap(a, dialog));
   root.querySelector('.heatmap').scrollLeft = left;
-  if (expanded && root.querySelector('details')) root.querySelector('details').open = true;
+  if (checks) dashboard.append(checks);
   if (dialog.open) showEvidence(dialog, a, dialog.dataset.sid, dialog.dataset.key);
 }

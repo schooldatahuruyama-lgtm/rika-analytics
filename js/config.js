@@ -29,7 +29,7 @@ export const CONFIG = {
   selfEval: { min: 1, max: 4 }, // 自己評価の段階の範囲
   weeks: { max: 12 },           // 移り変わりに出す週の数（新しい方を残す）
   detail: { maxAnswers: 300 },  // 生徒の解答の一覧の最大件数
-  view: { answerPageSize: 30, foldLength: 120 },
+  view: { answerFirst: 5, answerPageSize: 30, supportTop: 5, weakTop: 3, foldLength: 120 },
   demo: { retryRate: 0.5, retryCorrectRate: 0.8, retryDelayMs: 30000, extraRate: 0.2, extraDelayMs: 60000 },
   ai: {
     demoDelayMs: 300, maxDateMs: 8.64e15, // ブラウザだけで使う待ち時間と日時の上限

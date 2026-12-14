@@ -1,5 +1,5 @@
 import { conceptSummary } from '../analysis.js';
-import { STAGES, stageInfo } from '../config.js';
+import { CONFIG, STAGES, stageInfo } from '../config.js';
 import { conceptByKey, unitById } from '../map-data.js';
 import { linksOf } from '../map-logic.js';
 import { stageCounts } from '../score-logic.js';
@@ -7,13 +7,21 @@ import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
 import { stackedBar, stageCell } from '../lib/charts.js';
 
+function problemTable(rows) {
+  return el('table', { class: 'records' },
+    el('thead', {}, el('tr', {}, ['問題', '解答人数', '正答率'].map(t => el('th', { scope: 'col' }, t)))),
+    el('tbody', {}, rows.map(p => el('tr', {},
+      el('td', { class: 'question' }, p.hard && el('strong', {}, '★ 難しい問題　'), p.text || p.problemId),
+      el('td', {}, p.n + ' 人'), el('td', {}, p.rate + '%')))));
+}
+
 function problems(rows) {
+  const first = CONFIG.view.answerFirst;
   return el('section', {}, el('h2', {}, '問題ごとの 1 回目の正答率'),
-    !rows.length ? 'まだ記録がありません' : el('table', { class: 'records' },
-      el('thead', {}, el('tr', {}, ['問題', '解答人数', '正答率'].map(t => el('th', { scope: 'col' }, t)))),
-      el('tbody', {}, rows.map(p => el('tr', {},
-        el('td', { class: 'question' }, p.hard && el('strong', {}, '★ 難しい問題　'), p.text || p.problemId),
-        el('td', {}, p.n + ' 人'), el('td', {}, p.rate + '%'))))));
+    rows.length ? problemTable(rows.slice(0, first)) : 'まだ記録がありません',
+    rows.length > first && el('details', { 'data-open-key': 'problems-more' },
+      el('summary', { 'data-focus-key': 'problems-more' }, `残り ${rows.length - first} 問を見る`),
+      problemTable(rows.slice(first))));
 }
 
 function studentsByStage(byStage) {
@@ -21,7 +29,8 @@ function studentsByStage(byStage) {
   return el('section', {}, el('h2', {}, '段階ごとの生徒'), order.map(id => {
     const students = byStage[id];
     return el('div', { class: 'insight' },
-      el('strong', {}, id === 'unmeasured' ? 'データ不足' : stageInfo(id).label, `　${students.length} 人`),
+      el('strong', {}, stageInfo(id).label, `　${students.length} 人`,
+        id === 'unmeasured' && el('small', {}, '未理解ではありません')),
       el('div', { class: 'items' }, students.map(s =>
         el('a', { 'data-focus-key': 'student:' + s.sid, href: routeHash('student', { sid: s.sid }) }, s.label))));
   }));
@@ -59,5 +68,5 @@ export function render(root, ctx) {
       el('h3', {}, 'クラスの分布'), stackedBar(counts),
       el('div', { class: 'legend' }, STAGES.map(s =>
         el('span', {}, stageCell({ stage: s.id }), s.label + ' ' + counts[s.id] + ' 人')))),
-    problems(rows), studentsByStage(byStage), connections(analysis, key)));
+    studentsByStage(byStage), problems(rows), connections(analysis, key)));
 }

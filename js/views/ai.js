@@ -256,7 +256,14 @@ export function studentBox(ctx, sid) {
 
 export function render(root, ctx) {
   const { index, classId, analysis } = ctx.state;
+  const analysisBox = box(ctx, 'class');
+  const ask = box(ctx, 'ask');
+  const jump = el('button', { 'data-focus-key': 'ai:jump-ask', onClick: () => {
+    ask.scrollIntoView({ block: 'start' });
+    const question = ask.querySelector('textarea');
+    if (question && !question.disabled) question.focus({ preventScroll: true });
+  } }, '質問へ進む');
   root.replaceChildren(el('div', { class: 'dashboard' },
     el('h2', {}, 'AI の案（', index.classes[classId].name, '・', analysis.unit.title, '）'),
-    box(ctx, 'class'), box(ctx, 'ask')));
+    jump, analysisBox, ask));
 }

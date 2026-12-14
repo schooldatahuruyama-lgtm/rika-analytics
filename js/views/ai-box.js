@@ -118,8 +118,18 @@ function evidence(row, focus, { students = [], sid }) {
 }
 
 function reviewButtons(key, review, { onReview, drafts = new Map(), disabled = false }) {
-  const note = el('input', { maxlength: CONFIG.ai.noteMax, 'data-focus-key': 'ai:note:' + key,
-    value: drafts.get(key) ?? review?.note ?? '', onInput: () => {
+  let note;
+  function mark(state, label) {
+    const pressed = review?.state === state;
+    const button = el('button', { 'aria-pressed': pressed, 'data-focus-key': 'ai:' + state + ':' + key,
+      onClick: () => onReview(key, pressed ? null : { state, note: note?.value ?? '' }) }, label);
+    button.disabled = disabled;
+    return button;
+  }
+  const controls = el('div', { class: 'items ai-review' }, mark('adopted', '採用'), mark('rejected', '却下'));
+  if (!review) return controls;
+  note = el('input', { maxlength: CONFIG.ai.noteMax, 'data-focus-key': 'ai:note:' + key,
+    value: drafts.get(key) ?? review.note ?? '', onInput: () => {
       drafts.set(key, note.value);
       update();
     } });
@@ -127,28 +137,20 @@ function reviewButtons(key, review, { onReview, drafts = new Map(), disabled = f
     onClick: () => onReview(key, { state: review.state, note: note.value }) }, 'メモを保存');
   function update() {
     note.disabled = disabled;
-    save.disabled = disabled || !review || note.value === (review.note ?? '');
+    save.disabled = disabled || note.value === (review.note ?? '');
   }
   update();
-  function mark(state, label) {
-    const pressed = review?.state === state;
-    const button = el('button', { 'aria-pressed': pressed, 'data-focus-key': 'ai:' + state + ':' + key,
-      onClick: () => onReview(key, pressed ? null : { state, note: note.value }) }, label);
-    button.disabled = disabled;
-    return button;
-  }
-  return el('div', { class: 'items ai-review' }, mark('adopted', '採用'), mark('rejected', '却下'),
-    el('label', {}, 'メモ ', note), save);
+  controls.append(el('label', {}, 'メモ ', note), save);
+  return controls;
 }
 
 export function renderResult(kind, stored, options) {
   const { createdAt, model, result, review } = stored;
   const ask = kind === 'ask';
   return el('div', {}, !ask && el('p', {}, formatDate(createdAt), ' ', time.format(createdAt), ' に作成（', model, '）'),
-    !ask && el('small', {}, 'メモを保存するには、採用か却下を選んでください。'),
     groups[kind].map(group => {
       const items = group === 'feedback' ? [result.feedback] : result[group];
-      return el('div', {}, !ask && el('h3', {}, titles[group]), Array.isArray(items) && items.map((row, i) => {
+      const rows = Array.isArray(items) && items.map((row, i) => {
         if (!row || typeof row !== 'object') return null;
         const key = group.toLowerCase() + '-' + i;
         const focus = 'ai:' + (stored.id ?? kind) + ':' + key;
@@ -159,6 +161,12 @@ export function renderResult(kind, stored, options) {
             : el('div', { class: 'note' }, fact && (row.kind === 'fact' ? '［事実］' : '［推定］'), row.text),
           evidence(row, focus, options),
           !ask && reviewButtons(key, review?.[key], options));
-      }));
+      });
+      if (group === 'reviewQuestions' && rows) {
+        const key = 'ai:class:reviewquestions';
+        return el('details', { 'data-open-key': key },
+          el('summary', { 'data-focus-key': key }, `${titles[group]}（${rows.length} 問）`), rows);
+      }
+      return el('div', {}, !ask && el('h3', {}, titles[group]), rows);
     }));
 }
