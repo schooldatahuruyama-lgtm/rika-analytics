@@ -793,6 +793,8 @@ test('文にまぎれた根拠の鍵は、コピーに入れない', () => {
   const text = view.axisText({ ...memo, summary: ['根拠 r:3番:0 と r:ある生徒:0 と c:light/straight です。3番目の図'] });
   assert.doesNotMatch(text, /r:|c:light|3番:/);
   assert.match(text, /根拠 .* です。3番目の図/);
+  // http: のような、英字に続く「p:」は鍵ではない
+  assert.match(view.axisText({ ...memo, summary: ['資料 http://example.com/a を見る'] }), /資料 http:\/\/example\.com\/a を見る/);
 });
 
 test('コピー成功と失敗をボタンのそばに知らせる', async t => {
