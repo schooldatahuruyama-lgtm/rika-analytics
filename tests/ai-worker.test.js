@@ -414,7 +414,7 @@ test('保存した質問と回答の番号は目や英数字の前でも履歴�
     const { data } = buildAskData({ classRequest, history, question: '3番目', numberOf });
     assert.equal(data.question, '3番目');
     assert.doesNotMatch(JSON.stringify(data.history), /[0-9０-９]\s*番/);
-    assert.deepEqual(data.history, [{ question: '生徒A目、（番）Ａ、（番）', answer: '生徒A目線で考える' }]);
+    assert.deepEqual(data.history, [{ question: (n === 3 ? '生徒A' : '（番）') + '目、（番）Ａ、（番）', answer: '生徒A目線で考える' }]);
     assert.equal((await send({ payload: { token, kind: 'ask', data } })).status, 200);
   }
 });
@@ -544,7 +544,7 @@ test('予定と準備メモは許した欄だけを渡し、長すぎる文や�
       assert.doesNotMatch(JSON.stringify(sent.memo), /evidence|people|"v"|roster|sid|s99-/);
     }
   }
-  for (const text of ['s99-111', '0123456789', 'a@example.test', 'あ'.repeat(601)]) {
+  for (const text of ['⟦', '⟧', '⟦5⟧', 's99-111', '0123456789', 'a@example.test', 'あ'.repeat(601)]) {
     await fails({ payload: { ...body, data: { ...body.data, plan: text } } }, 400, 'bad', 0);
     await fails({ payload: { ...payload, data: { ...ask, memo: { ...memo, summary: [text] } } } }, 400, 'bad', 0);
   }

@@ -1,3 +1,4 @@
+import { replaceMemoMarks } from './ai-logic.js';
 import { CONFIG } from './config.js';
 import { parseRoute } from './router.js';
 import { CONCEPTS, conceptByKey } from './map-data.js';
@@ -96,6 +97,6 @@ export function axisText(result) {
     if (row.reason) lines.push('なぜ: ' + row.reason);
   }
   // 文の中に呼び名や根拠の鍵がまぎれた場合もコピーしない。
-  return lines.join('\n').replace(/r:[^:\s]+:\d+|[cpw]:[\w./-]+/g, '')
-    .replace(/[0-9０-９]+\s*番(?!目(?!線))/g, 'ある生徒');
+  const text = lines.join('\n').replace(/r:[^:\s]+:\d+|[cpw]:[\w./-]+/g, '');
+  return replaceMemoMarks(text, () => 'ある生徒');
 }

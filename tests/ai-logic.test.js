@@ -404,11 +404,11 @@ test('整えた後に中身がなければ失敗、1つでもあれば残す', (
 });
 
 const memo = {
-  v: 2, people: 2, roster: { 1: 'a', 2: 'b' }, plan: '1番と2番目の実験', summary: ['1番の疑問'],
-  lesson: [{ title: '光', why: '99番', prep: '', steps: [{ minutes: 3, teacher: '1番', students: '' }],
+  v: 2, people: 2, roster: { 1: 'a', 2: 'b' }, plan: '1番と2番目の実験', summary: ['⟦1⟧の疑問'],
+  lesson: [{ title: '光', why: '99番', prep: '', steps: [{ minutes: 3, teacher: '⟦1⟧', students: '' }],
     ask: '', check: '', evidence: ['r:1番:0'] }],
   improvements: [{ target: '図', change: '1番', reason: '', evidence: [] }],
-  students: [{ student: '1番', sid: 'a', kind: 'support', seen: '99番', action: '1番', evidence: [] }]
+  students: [{ student: '1番', sid: 'a', kind: 'support', seen: '99番', action: '⟦1⟧', evidence: [] }]
 };
 
 test('予定を伏せて空白を取り、空なら省き、上限で切る', () => {
@@ -481,7 +481,7 @@ test('準備メモの行と文は上限の倍数までしか読まない', () =>
 
 test('作成時の番号と本人が一致するときだけ文を戻し、行は今回の振り返りの本人だけ送る', () => {
   const classRequest = buildClassData(reflections());
-  const stored = { ...memo, roster: { 3: '転出' }, summary: ['3番の疑問'],
+  const stored = { ...memo, roster: { 3: '転出' }, summary: ['⟦3⟧の疑問'],
     students: [{ ...memo.students[0], student: '3番', sid: '転出' }] };
   const ask = memo => buildAskData({ classRequest, question: '例', memo, numberOf: id => id === 'a' ? 3 : 4 }).data.memo;
   for (const value of [stored, { ...stored, roster: undefined, students: [{ ...stored.students[0], sid: undefined }] }]) {
@@ -501,9 +501,9 @@ test('問の数字と出席番号をつなげて別の生徒にしない', () =>
   const classRequest = buildClassData(reflections());
   const numberOf = id => id === 'a' ? 2 : 12;
   const saved = toStored({ summary: ['問1生徒Aの説明'], students: [], lesson: [], improvements: [] }, classRequest.labels, numberOf);
-  const history = [{ question: saved.summary[0], answer: { answer: [{ text: '問１ ２番目線' }] } }];
+  const history = [{ question: '問1 2番の説明', answer: { answer: [{ text: '問１ ２番目線' }] } }];
   const { data } = buildAskData({ classRequest, numberOf, history, question: '例', memo: { ...saved, v: 2, plan: '2番目の実験' } });
-  assert.deepEqual(data.memo.summary, ['問（番）の説明']);
+  assert.deepEqual(data.memo.summary, ['問1生徒Aの説明']);
   assert.equal(data.history[0].question, '問（番）の説明');
   assert.equal(data.history[0].answer, '問（番）目線');
   assert.equal(data.memo.plan, '2番目の実験');
@@ -514,4 +514,27 @@ test('予定から送る文まで、目線・組と番号・出席番号を伏�
   const expected = '（番）目線、（組）、出席番号は（番）、出席番号 ： （番）、（組）、3番目、2組用意、生徒3人';
   assert.equal(maskText(plan), expected);
   assert.equal(buildClassData({ ...reflections(), plan }).data.plan, expected);
+});
+
+test('履歴の質問の全角数字を空白をまたいで結合しない', () => {
+  const classRequest = buildClassData(reflections());
+  const history = [{ question: '問１ ２番目の図', answer: '' }];
+  const { data } = buildAskData({ classRequest, history, question: '例', numberOf: id => id === 'a' ? 2 : 12 });
+  assert.equal(data.history[0].question, '問（番）目の図');
+});
+
+test('準備メモは呼び名だけをしるしにし、順番を保って今回の呼び名に戻す', () => {
+  const classRequest = buildClassData(reflections());
+  const numberOf = id => id === 'a' ? 2 : 3;
+  const summary = ['生徒A目当ての声かけ、3番目の図、3番、⟦5⟧、生徒Z'];
+  const result = cleanResult('class', { ...memo, summary }, classRequest.data);
+  const saved = { ...toStored(result, classRequest.labels, numberOf), v: 2 };
+  assert.deepEqual(saved.summary, ['⟦2⟧目当ての声かけ、3番目の図、3番、5、ある生徒']);
+  const { data } = buildAskData({ classRequest, question: '例', numberOf, memo: saved });
+  assert.deepEqual(data.memo.summary, ['生徒A目当ての声かけ、3番目の図、（番）、5、ある生徒']);
+  assert.doesNotMatch(JSON.stringify(data.memo), /[⟦⟧]/);
+});
+
+test('予定に書いたしるしの字を取り除く', () => {
+  assert.equal(buildClassData({ ...reflections(), plan: '図⟦5⟧' }).data.plan, '図5');
 });

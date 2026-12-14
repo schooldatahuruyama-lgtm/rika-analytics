@@ -28,7 +28,7 @@ export function maskText(text, { names = [] } = {}) {
   return hideText(text, names);
 }
 
-function hideText(text, names, labels, stored = '') {
+function hideText(text, names, labels, stored = false) {
   if (typeof text !== 'string' || !text) return '';
   // 照合用の文字だけ半角にし、伏せない部分は元の表記を残す。
   const plain = plainText(text);
@@ -51,12 +51,8 @@ function hideText(text, names, labels, stored = '') {
   if (stored) {
     for (const match of plain.matchAll(/(\d(?:\s*\d)*)\s*番/g)) {
       // 問題番号などがつながった古い履歴は、末尾から出席番号を推測しない。
-      // 旧履歴の全角で一桁ずつ区切った「番目」だけは従来の扱いを保つ。
-      const original = text.slice(match.index, match.index + match[1].length);
+      const digits = match[1];
       const end = match.index + match[0].length;
-      const ordinal = stored === 'question' && /^[０-９](?:\s+[０-９])+$/.test(original)
-        && plain.startsWith('目', end) && !plain.startsWith('目線', end);
-      const digits = ordinal ? match[1].replace(/\s/g, '') : match[1];
       spans.push({ start: match.index, end,
         replacement: '（番）', number: /^\d{1,3}$/.test(digits) ? digits : null });
     }
@@ -239,7 +235,7 @@ export function buildClassData({ analysis, classData, index, config = CONFIG, ra
     ...reflectionsOf(a, lessons, labels, ai, names)
   };
   if (book.truncated) data.truncated = true;
-  const masked = maskText(plan, { names }).trim();
+  const masked = maskText(withoutMarks(plan), { names }).trim();
   if (masked) data.plan = cut(masked, ai.planMax);
   if (masked.length > ai.planMax) data.truncated = true;
   const request = finish(data, ai, a.overview.measured);
@@ -306,9 +302,33 @@ function answerText(answer, hide, max) {
 
 const studentKinds = ['lost', 'misconception', 'support'];
 
-// 保存した結果から質問に使う文だけを選び、番号を今回の呼び名に戻す。
+// 版2の文だけに使う。入力の括弧は取り除き、保存済みの文では正しい形だけを読む。
+const [openMark, closeMark] = '⟦⟧';
+const markChars = new RegExp('[' + openMark + closeMark + ']', 'g');
+const memoMark = new RegExp(openMark + '(\\d{1,3})' + closeMark + '|' + markChars.source, 'g');
+const withoutMarks = value => typeof value === 'string' ? value.replace(markChars, '') : '';
+
+export function replaceMemoMarks(value, resolve) {
+  return value.replace(memoMark, (mark, number) => number ? (resolve ? resolve(number) : mark) : '');
+}
+
+// 名簿・根拠・生徒の欄には触れず、文だけを読み替える。
+export function mapMemoText(result, convert) {
+  const words = (row, fields) => ({ ...row, ...Object.fromEntries(fields.map(key => [key, convert(row[key])])) });
+  return { ...result, plan: convert(result.plan), summary: result.summary.map(convert),
+    lesson: result.lesson.map(row => ({
+      ...words(row, ['title', 'why', 'prep', 'ask', 'check']),
+      steps: row.steps.map(step => words(step, ['teacher', 'students']))
+    })),
+    improvements: result.improvements.map(row => words(row, ['target', 'change', 'reason'])),
+    students: result.students.map(row => words(row, ['seen', 'action']))
+  };
+}
+
+// 保存した結果から質問に使う文だけを選び、しるしを今回の呼び名に戻す。
 function memoData(memo, names, sent, labels, ai) {
-  const hide = value => hideText(value, names, labels, 'memo');
+  const hide = value => typeof value === 'string'
+    ? maskText(replaceMemoMarks(value, n => labels.get(n) ?? '（番）'), { names }) : '';
   const { out } = ai;
   const text = value => cut(hide(value), out.textMax);
   const rows = (row, field) => {
@@ -329,7 +349,7 @@ function memoData(memo, names, sent, labels, ai) {
       return [{ student, ...words(row, ['seen', 'action']), kind: row.kind }];
     })
   };
-  const plan = cut(maskText(own(memo, 'plan'), { names }), ai.planMax);
+  const plan = cut(hide(own(memo, 'plan')), ai.planMax);
   if (plan) data.plan = plan;
   return data;
 }
@@ -352,11 +372,11 @@ export function buildAskData({ classRequest, question, history = [], numberOf, i
       labels.set(String(n), label);
       if (own(memo?.roster, n) === sid) memoLabels.set(String(n), label);
     }
-    const hide = text => hideText(text, names, labels, 'answer');
+    const hide = text => hideText(text, names, labels, true);
     const prompt = cut(hideText(question, names, labels).trim(), ai.questionMax);
     if (!prompt) return null;
     const turns = recent.map(turn => ({
-      question: cut(hideText(turn.question, names, labels, 'question'), ai.questionMax),
+      question: cut(hide(turn.question), ai.questionMax),
       answer: answerText(turn.answer, hide, ai.historyAnswerMax)
     }));
     const data = { context, question: prompt, history: turns };
@@ -399,7 +419,11 @@ function readResult(kind, raw, data, config) {
   const keys = evidenceKeys(data);
   const sent = new Set(kind === 'class' ? data?.reflections?.map(r => own(r, 'student')) : []);
   const used = new Set();
-  const text = value => typeof value === 'string' ? cut(cut(value, out.textMax * scanTextFactor).trim(), out.textMax) : '';
+  function text(value) {
+    if (typeof value !== 'string') return '';
+    const part = cut(value, out.textMax * scanTextFactor);
+    return cut((kind === 'class' ? withoutMarks(part) : part).trim(), out.textMax);
+  }
   const textOf = (row, field) => text(own(row, field));
   function collect(rows, max, read) {
     const items = [];
@@ -473,6 +497,7 @@ function readResult(kind, raw, data, config) {
 
 export function toStored(result, labels, numberOf) {
   if (!labels) return result;
+  const memo = Array.isArray(result?.students);
   const sent = new Set(labels.sent);
   function numberLabel(label) {
     if (!/^生徒[A-Z]{1,2}$/.test(label) || !sent.has(label)) return null;
@@ -491,6 +516,7 @@ export function toStored(result, labels, numberOf) {
       return value.replace(/生徒[A-Za-zＡ-Ｚａ-ｚ][A-Za-z0-9Ａ-Ｚａ-ｚ０-９]*/g, (label, offset) => {
         const number = numberLabel(label);
         if (!number) return 'ある生徒';
+        if (memo && field !== 'student') return openMark + number.slice(0, -1) + closeMark;
         return /[0-9０-９]/.test(value.charAt(offset - 1)) ? ' ' + number : number;
       });
     }
@@ -509,7 +535,7 @@ export function toStored(result, labels, numberOf) {
     return value;
   }
   const stored = replace(result);
-  if (Array.isArray(stored?.students)) {
+  if (memo) {
     stored.roster = {};
     for (const label of sent) {
       const number = numberLabel(label);

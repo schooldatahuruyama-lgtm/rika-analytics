@@ -1,3 +1,4 @@
+import { mapMemoText, replaceMemoMarks } from './ai-logic.js';
 import { createAiClient } from './ai-client.js';
 import { validKey } from './map-edit-logic.js';
 import { unitById } from './map-data.js';
@@ -159,7 +160,9 @@ export function aiActions(net) {
       }
       if (!result || !modelName(row.model) || !Number.isInteger(row.createdAt)
         || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
-      return { createdAt: row.createdAt, model: row.model, result };
+      const memo = scope === 'class' && result.v === CONFIG.ai.memoVersion;
+      return { createdAt: row.createdAt, model: row.model,
+        result: memo ? mapMemoText(result, text => replaceMemoMarks(text)) : result };
     }),
     saveAi: asSource((scope, id, unitId, { createdAt, model, result }) => {
       const path = aiPath(scope, id, unitId);

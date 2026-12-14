@@ -20,6 +20,7 @@ function check(ok) {
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 // ai-logic.js の maskText と同じ形を探す。組と出席番号はブラウザで伏せる。
 function hasPrivateText(text) {
+  if (/[⟦⟧]/.test(text)) return true;
   const plain = text.replace(/[！-～]/g, c => c.normalize('NFKC'))
     .replace(/[\p{Dash}ーｰ]/gu, c => '-'.padEnd(c.length));
   return /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}/i.test(plain);

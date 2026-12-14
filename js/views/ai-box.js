@@ -1,5 +1,5 @@
 import { CONFIG, stageInfo } from '../config.js';
-import { evidenceLink } from '../ai-logic.js';
+import { evidenceLink, mapMemoText, replaceMemoMarks } from '../ai-logic.js';
 import { routeHash } from '../router.js';
 import { axisText, formatDate, gapLabel, lessonLines } from '../view-logic.js';
 import { el } from '../lib/dom.js';
@@ -231,8 +231,14 @@ function studentRow(row, students) {
 }
 
 function memoBody(result, options) {
-  const { plan, people, truncated, summary, lesson, improvements, students } = result;
   const roster = result.roster ?? {};
+  function label(number) {
+    if (!result.roster) return 'ある生徒';
+    const student = options.students.find(s => s.label === number + '番' && s.sid === roster[number]);
+    return student ? student.label : '（番号が変わった生徒）';
+  }
+  const { plan, people, truncated, summary, lesson, improvements, students } =
+    mapMemoText(result, text => replaceMemoMarks(text, label));
   const changed = Object.entries(roster).some(([number, sid]) =>
     !options.students.some(s => s.label === number + '番' && s.sid === sid));
   return el('div', {},

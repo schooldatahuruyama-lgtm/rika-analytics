@@ -782,7 +782,7 @@ test('空の欄には案内を出し、改善と参考記録を省く', async ()
 });
 
 test('軸 1 の文字には全案と改善を入れ、文中の番号と鍵も除く', () => {
-  const text = view.axisText({ ...memo, summary: ['3番と４番の疑問 c:light/straight r:3番:0'] });
+  const text = view.axisText({ ...memo, summary: ['⟦3⟧と⟦4⟧の疑問 c:light/straight r:3番:0'] });
   assert.match(text, /クラスのようす.*疑問.*屈折（計 5 分）.*図を示す.*線を引く.*どの線？.*反射.*映す.*教材・教え方の改善.*板書.*色を変える/s);
   assert.doesNotMatch(text, /番|c:|r:|図を渡す/);
 });
@@ -816,7 +816,7 @@ test('質問に保存済みの新形式だけを添え、小窓で全文を見�
   await draw();
   globalThis.confirm = () => true;
   source.ai.request = async (kind, data) => kind === 'class' ? { ...reply, result: {
-    ...memo, students: [{ ...memo.students[0], student: data.reflections[0].student }]
+    ...memo, summary: [data.reflections[0].student + '目当ての声かけ'], students: [{ ...memo.students[0], student: data.reflections[0].student }]
   } } : { ...reply, result: { answer: [{ kind: 'fact', text: '答えの文', evidence: ['c:light/straight'] }] } };
   async function send(label) {
     const pending = get(label).events.click();
@@ -839,8 +839,9 @@ test('質問に保存済みの新形式だけを添え、小窓で全文を見�
   const preview = dialog.querySelectorAll('details').find(d => d.textContent.includes('前に作った準備メモ'));
   assert.ok(preview.open);
   assert.equal(sent.memo.plan, '鏡を使う');
+  assert.equal(sent.memo.summary[0], sent.memo.students[0].student + '目当ての声かけ');
   assert.match(sent.memo.students[0].student, /^生徒[A-Z]+$/);
-  assert.doesNotMatch(dialog.textContent, /未送信|roster|sid|s99-/);
+  assert.doesNotMatch(dialog.textContent, /[⟦⟧]|未送信|roster|sid|s99-/);
   assert.doesNotMatch(JSON.stringify(sent), /roster|"sid"|s99-/);
   function check(value) {
     if (typeof value === 'object') Object.values(value).forEach(check);
@@ -902,8 +903,8 @@ test('以前の3番の行と根拠を新しい3番に結びつけず、付け直
   }
 });
 
-test('コピーでは順番を残し、目線の出席番号を外す', () => {
-  assert.match(view.axisText({ ...memo, summary: ['3番目の図、３番目線'] }), /3番目の図、ある生徒目線/);
+test('コピーではしるしだけを伏せ、通常の数字と番を残す', () => {
+  assert.match(view.axisText({ ...memo, summary: ['3番目の図、３番目線、2番目当て、⟦2⟧目当ての声かけ'] }), /3番目の図、３番目線、2番目当て、ある生徒目当ての声かけ/);
 });
 
 test('壊れた版2は作り直しを案内し、質問に使わない', async () => {
@@ -915,4 +916,15 @@ test('壊れた版2は作り直しを案内し、質問に使わない', async (
   type(field(root, 'question'), '例');
   await get(show).events.click();
   assert.ok(!('memo' in sent));
+});
+
+test('文中のしるしは作成時と今の名簿が一致するときだけ番号で出す', async () => {
+  for (const [sid, label] of [['s99-002', '2番'], ['転出', '（番号が変わった生徒）'], [undefined, 'ある生徒']]) {
+    const { root, draw, source } = await page();
+    const result = { ...memo, roster: sid ? { 2: sid } : undefined, students: [], summary: ['⟦2⟧目当ての声かけ、3番目の図'] };
+    await source.saveAi('class', 'class1', 'light', { ...old, result });
+    await draw();
+    assert.ok(root.textContent.includes(label + '目当ての声かけ、3番目の図'));
+    assert.doesNotMatch(root.textContent, /[⟦⟧]/);
+  }
 });

@@ -476,6 +476,8 @@ test('版2の人数、各欄、対応表と生徒IDを読み込み時に確か�
     return repo.loadAi('class', 'c', 'light');
   }
   assert.deepEqual((await load({})).result, result);
+  const read = await load({ summary: ['⟦3⟧と⟦123⟧、⟦１２⟧、⟦1234⟧、⟧、⟦'] });
+  assert.deepEqual(read.result.summary, ['⟦3⟧と⟦123⟧、１２、1234、、']);
   for (const bad of [{ people: 61 }, { summary: [1] }, { summary: Array(4).fill('例') }, { students: '例' },
     { improvements: [{}] }, { lesson: undefined }, { roster: [] }, { roster: { '1234': 'a' } }, { roster: { 3: 'x'.repeat(101) } },
     ...[{ sid: undefined }, { sid: 3 }, { sid: 'b' }, { kind: '他' }, { student: '生徒A' }, { evidence: [3] }]
