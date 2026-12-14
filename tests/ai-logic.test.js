@@ -408,7 +408,7 @@ const memo = {
   lesson: [{ title: '光', why: '99番', prep: '', steps: [{ minutes: 3, teacher: '⟦1⟧', students: '' }],
     ask: '', check: '', evidence: ['r:1番:0'] }],
   improvements: [{ target: '図', change: '1番', reason: '', evidence: [] }],
-  students: [{ student: '1番', sid: 'a', kind: 'support', seen: '99番', action: '⟦1⟧', evidence: [] }]
+  students: [{ student: '1番', sid: 'a', kind: 'support', seen: '99番', action: 'この生徒', evidence: [] }]
 };
 
 test('予定を伏せて空白を取り、空なら省き、上限で切る', () => {
@@ -419,13 +419,13 @@ test('予定を伏せて空白を取り、空なら省き、上限で切る', ()
   assert.equal(buildClassData({ ...args, plan: '光'.repeat(301) }).data.plan.length, 300);
 });
 
-test('質問の準備メモは今の呼び名に戻し、文と種類だけを送る', () => {
+test('質問の準備メモは行の生徒だけ今の呼び名に戻し、文と種類だけを送る', () => {
   const classRequest = buildClassData(reflections());
   const ask = memo => buildAskData({ classRequest, question: '例', memo, numberOf: id => id === 'a' ? 1 : 2 }).data;
   const data = ask(memo);
   assert.equal(data.memo.plan, '（番）と2番目の実験');
-  assert.equal(data.memo.lesson[0].steps[0].teacher, '生徒A');
-  assert.deepEqual(data.memo.students[0], { student: '生徒A', kind: 'support', seen: '（番）', action: '生徒A' });
+  assert.equal(data.memo.lesson[0].steps[0].teacher, '⟦1⟧');
+  assert.deepEqual(data.memo.students[0], { student: '生徒A', kind: 'support', seen: '（番）', action: 'この生徒' });
   assert.doesNotMatch(JSON.stringify(data.memo), /evidence|people|"v"|roster|"sid"|\d番(?!目)/);
   assert.ok(!('memo' in ask({ ...memo, v: 1 })));
   assert.ok(!('memo' in ask({ ...memo, v: undefined })));
@@ -479,18 +479,18 @@ test('準備メモの行と文は上限の倍数までしか読まない', () =>
   assert.deepEqual(result.students, []);
 });
 
-test('作成時の番号と本人が一致するときだけ文を戻し、行は今回の振り返りの本人だけ送る', () => {
+test('番号が変わっても文を変えず、行は今回の振り返りの本人だけ送る', () => {
   const classRequest = buildClassData(reflections());
   const stored = { ...memo, roster: { 3: '転出' }, summary: ['⟦3⟧の疑問'],
     students: [{ ...memo.students[0], student: '3番', sid: '転出' }] };
   const ask = memo => buildAskData({ classRequest, question: '例', memo, numberOf: id => id === 'a' ? 3 : 4 }).data.memo;
   for (const value of [stored, { ...stored, roster: undefined, students: [{ ...stored.students[0], sid: undefined }] }]) {
-    assert.deepEqual(ask(value).summary, ['（番）の疑問']);
+    assert.deepEqual(ask(value).summary, ['⟦3⟧の疑問']);
     assert.deepEqual(ask(value).students, []);
   }
   const moved = { ...stored, roster: { 3: 'b' }, students: [{ ...stored.students[0], sid: 'b' }] };
   assert.equal(ask(moved).students[0].student, '生徒B');
-  assert.deepEqual(ask(moved).summary, ['（番）の疑問']);
+  assert.deepEqual(ask(moved).summary, ['⟦3⟧の疑問']);
   classRequest.data.reflections = classRequest.data.reflections.filter(r => r.student !== '生徒B');
   assert.deepEqual(ask(moved).students, []);
   const saved = toStored({ ...memo, students: [] }, { ...classRequest.labels, sent: new Set(['生徒A']) }, () => 3);
@@ -503,7 +503,7 @@ test('問の数字と出席番号をつなげて別の生徒にしない', () =>
   const saved = toStored({ summary: ['問1生徒Aの説明'], students: [], lesson: [], improvements: [] }, classRequest.labels, numberOf);
   const history = [{ question: '問1 2番の説明', answer: { answer: [{ text: '問１ ２番目線' }] } }];
   const { data } = buildAskData({ classRequest, numberOf, history, question: '例', memo: { ...saved, v: 2, plan: '2番目の実験' } });
-  assert.deepEqual(data.memo.summary, ['問1生徒Aの説明']);
+  assert.deepEqual(data.memo.summary, ['問1ある生徒の説明']);
   assert.equal(data.history[0].question, '問（番）の説明');
   assert.equal(data.history[0].answer, '問（番）目線');
   assert.equal(data.memo.plan, '2番目の実験');
@@ -523,18 +523,30 @@ test('履歴の質問の全角数字を空白をまたいで結合しない', ()
   assert.equal(data.history[0].question, '問（番）目の図');
 });
 
-test('準備メモは呼び名だけをしるしにし、順番を保って今回の呼び名に戻す', () => {
-  const classRequest = buildClassData(reflections());
-  const numberOf = id => id === 'a' ? 2 : 3;
-  const summary = ['生徒A目当ての声かけ、3番目の図、3番、⟦5⟧、生徒Z'];
-  const result = cleanResult('class', { ...memo, summary }, classRequest.data);
-  const saved = { ...toStored(result, classRequest.labels, numberOf), v: 2 };
-  assert.deepEqual(saved.summary, ['⟦2⟧目当ての声かけ、3番目の図、3番、5、ある生徒']);
-  const { data } = buildAskData({ classRequest, question: '例', numberOf, memo: saved });
-  assert.deepEqual(data.memo.summary, ['生徒A目当ての声かけ、3番目の図、（番）、5、ある生徒']);
-  assert.doesNotMatch(JSON.stringify(data.memo), /[⟦⟧]/);
+test('準備メモの各欄から呼び名を除き、本人の行だけ「この生徒」にする', () => {
+  const { data, labels } = buildClassData(reflections());
+  const text = '生徒A、生徒AA、生徒Ａ、生徒B、生徒A組、生徒A⟦⟧A、生徒A1';
+  const expected = 'ある生徒、ある生徒、ある生徒、ある生徒、ある生徒組、ある生徒⟦⟧A、ある生徒';
+  const self = 'この生徒、ある生徒、ある生徒、ある生徒、この生徒組、この生徒⟦⟧A、ある生徒';
+  const raw = { summary: [text, '生徒A'.repeat(CONFIG.ai.out.textMax / 3)],
+    lesson: [{ title: text, why: text, prep: text, ask: text, check: text, steps: [{ teacher: text, students: text }] }],
+    improvements: [{ target: text, change: text, reason: text }],
+    students: [{ student: '生徒A', kind: 'lost', seen: text, action: text, evidence: ['r:生徒A:0'] }] };
+  const saved = toStored(cleanResult('class', raw, data), labels, id => id === 'a' ? 2 : 12);
+  const [row] = saved.lesson, [step] = row.steps, [change] = saved.improvements;
+  for (const value of [saved.summary[0], row.title, row.why, row.prep, row.ask, row.check,
+    step.teacher, step.students, change.target, change.change, change.reason]) assert.equal(value, expected);
+  assert.deepEqual(saved.students, [{ student: '2番', sid: 'a', kind: 'lost', seen: self, action: self, evidence: ['r:2番:0'] }]);
+  assert.equal(saved.summary[1].length, CONFIG.ai.out.textMax);
+  assert.doesNotMatch(JSON.stringify(saved), /生徒[A-Za-zＡ-Ｚａ-ｚ]/);
 });
 
-test('予定に書いたしるしの字を取り除く', () => {
-  assert.equal(buildClassData({ ...reflections(), plan: '図⟦5⟧' }).data.plan, '図5');
+test('予定の括弧を残し、質問の文と予定には通常の伏せだけをかける', () => {
+  const plan = '図⟦5⟧';
+  const classRequest = buildClassData({ ...reflections(), plan });
+  assert.equal(classRequest.data.plan, plan);
+  const summary = ['3番目の図、2番目当て、3番、⟦2⟧、⟦⟦2⟧⟧、⟦2⟧B'];
+  const { data } = buildAskData({ classRequest, question: '例', memo: { ...memo, summary, plan } });
+  assert.equal(data.memo.plan, plan);
+  assert.deepEqual(data.memo.summary, [maskText(summary[0])]);
 });

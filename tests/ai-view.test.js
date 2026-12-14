@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import * as view from '../js/view-logic.js';
+import { buildAskData, toStored } from '../js/ai-logic.js';
 import { confirmSend } from '../js/views/ai-box.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -778,11 +779,12 @@ test('空の欄には案内を出し、改善と参考記録を省く', async ()
   source.loadAi = async () => ({ ...old, result: { ...memo, summary: [], lesson: [], students: [], improvements: [] } });
   await draw();
   assert.match(root.textContent, /振り返りからは、まだ読み取れませんでした。.*次の授業に入れる案は、まだ作れませんでした。.*振り返りからは、特に見ておきたい生徒は読み取れませんでした。/s);
-  assert.doesNotMatch(root.textContent, /教材・教え方の改善|参考にした記録/);
+  assert.doesNotMatch(root.textContent, /教材・教え方の改善/);
+  assert.equal(detail(root, 'ai:class:refs'), undefined);
 });
 
-test('軸 1 の文字には全案と改善を入れ、文中の番号と鍵も除く', () => {
-  const text = view.axisText({ ...memo, summary: ['⟦3⟧と⟦4⟧の疑問 c:light/straight r:3番:0'] });
+test('軸 1 の文字には全案と改善を入れ、個別の行と根拠の鍵は入れない', () => {
+  const text = view.axisText(memo);
   assert.match(text, /クラスのようす.*疑問.*屈折（計 5 分）.*図を示す.*線を引く.*どの線？.*反射.*映す.*教材・教え方の改善.*板書.*色を変える/s);
   assert.doesNotMatch(text, /番|c:|r:|図を渡す/);
 });
@@ -816,7 +818,7 @@ test('質問に保存済みの新形式だけを添え、小窓で全文を見�
   await draw();
   globalThis.confirm = () => true;
   source.ai.request = async (kind, data) => kind === 'class' ? { ...reply, result: {
-    ...memo, summary: [data.reflections[0].student + '目当ての声かけ'], students: [{ ...memo.students[0], student: data.reflections[0].student }]
+    ...memo, summary: [data.reflections[0].student + '目当ての声かけ⟦2⟧B'], students: [{ ...memo.students[0], student: data.reflections[0].student }]
   } } : { ...reply, result: { answer: [{ kind: 'fact', text: '答えの文', evidence: ['c:light/straight'] }] } };
   async function send(label) {
     const pending = get(label).events.click();
@@ -839,9 +841,9 @@ test('質問に保存済みの新形式だけを添え、小窓で全文を見�
   const preview = dialog.querySelectorAll('details').find(d => d.textContent.includes('前に作った準備メモ'));
   assert.ok(preview.open);
   assert.equal(sent.memo.plan, '鏡を使う');
-  assert.equal(sent.memo.summary[0], sent.memo.students[0].student + '目当ての声かけ');
+  assert.equal(sent.memo.summary[0], 'ある生徒目当ての声かけ⟦2⟧B');
   assert.match(sent.memo.students[0].student, /^生徒[A-Z]+$/);
-  assert.doesNotMatch(dialog.textContent, /[⟦⟧]|未送信|roster|sid|s99-/);
+  assert.doesNotMatch(dialog.textContent, /未送信|roster|sid|s99-/);
   assert.doesNotMatch(JSON.stringify(sent), /roster|"sid"|s99-/);
   function check(value) {
     if (typeof value === 'object') Object.values(value).forEach(check);
@@ -899,12 +901,8 @@ test('以前の3番の行と根拠を新しい3番に結びつけず、付け直
     assert.equal(axis.querySelector('a')?.textContent, sid === 's99-002' ? '2番' : sid === 's99-003' ? '3番' : undefined);
     assert.equal(!!refs.querySelector('a'), sid === 's99-003');
     if (sid !== 's99-003') assert.match(refs.textContent, /（番号が変わった生徒）の振り返り/);
-    assert.equal(root.textContent.includes('この準備メモを作ったあとで、出席番号が変わった生徒がいます。'), !!sid && sid !== 's99-003');
+    assert.equal(root.textContent.includes('この準備メモを作ったあとで、出席番号が変わった生徒がいます。『参考にした記録』のリンクは、確かめられる物だけ付けています。作り直すと確かです。'), !!sid && sid !== 's99-003');
   }
-});
-
-test('コピーではしるしだけを伏せ、通常の数字と番を残す', () => {
-  assert.match(view.axisText({ ...memo, summary: ['3番目の図、３番目線、2番目当て、⟦2⟧目当ての声かけ'] }), /3番目の図、３番目線、2番目当て、ある生徒目当ての声かけ/);
 });
 
 test('壊れた版2は作り直しを案内し、質問に使わない', async () => {
@@ -918,13 +916,23 @@ test('壊れた版2は作り直しを案内し、質問に使わない', async (
   assert.ok(!('memo' in sent));
 });
 
-test('文中のしるしは作成時と今の名簿が一致するときだけ番号で出す', async () => {
-  for (const [sid, label] of [['s99-002', '2番'], ['転出', '（番号が変わった生徒）'], [undefined, 'ある生徒']]) {
-    const { root, draw, source } = await page();
-    const result = { ...memo, roster: sid ? { 2: sid } : undefined, students: [], summary: ['⟦2⟧目当ての声かけ、3番目の図'] };
-    await source.saveAi('class', 'class1', 'light', { ...old, result });
-    await draw();
-    assert.ok(root.textContent.includes(label + '目当ての声かけ、3番目の図'));
-    assert.doesNotMatch(root.textContent, /[⟦⟧]/);
+test('準備メモの文を画面・コピー・質問で別の生徒の番号や呼び名に変えない', async () => {
+  const { root, draw, source } = await page();
+  const bySid = { 's99-002': '生徒A', 's99-003': '生徒AA', 's99-012': '生徒B', 's99-004': '生徒AB' };
+  const byLabel = Object.fromEntries(Object.entries(bySid).map(([sid, label]) => [label, sid]));
+  const labels = { bySid, byLabel, sent: new Set(Object.values(bySid)) };
+  const numberOf = sid => Number(sid.split('-')[1]);
+  const classRequest = { labels, data: { reflections: Object.values(bySid).map(student => ({ student })) } };
+  const summary = ['問1生徒Aの説明、生徒AA、生徒A目当て、生徒A組、生徒A⟦⟧A', '3番目の図、2番目当て'];
+  const result = toStored({ ...memo, summary, students: [] }, labels, numberOf);
+  result.summary.push('⟦2⟧、⟦⟦2⟧⟧、⟦2⟧B');
+  await source.saveAi('class', 'class1', 'light', { ...old, result });
+  await draw();
+  const expected = ['問1ある生徒の説明、ある生徒、ある生徒目当て、ある生徒組、ある生徒⟦⟧A', summary[1], result.summary[2]];
+  const { data } = buildAskData({ classRequest, numberOf, question: '例', memo: result });
+  assert.deepEqual(data.memo.summary, expected);
+  for (const text of expected) {
+    assert.ok(root.querySelector('.axis').textContent.includes(text));
+    assert.ok(view.axisText(result).includes(text));
   }
 });

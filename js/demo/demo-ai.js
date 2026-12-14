@@ -148,14 +148,14 @@ function classMemo({ unit, concepts = [], reflections = [], plan }, first) {
   if (lost) {
     const note = lost.question?.trim() || lost.memo?.trim();
     students.push({ student: lost.student, kind: 'lost', evidence: [lost.key],
-      seen: (note ? '『' + excerpt(note) + '』とあり、' : '') + '分かったことをまだ言葉にできない可能性があります。',
-      action: '覚えている場面から一緒にたどってみようか。' });
+      seen: 'この生徒は、' + (note ? '『' + excerpt(note) + '』とあり、' : '') + '分かったことをまだ言葉にできない可能性があります。',
+      action: 'この生徒に「覚えている場面から一緒にたどってみようか」と声をかけます。' });
   }
   const used = new Set();
   for (const row of doubts) {
     if (!row.student || row.student === lost?.student || used.has(row.student)) continue;
     students.push({ student: row.student, kind: 'support', evidence: [row.key],
-      seen: '『' + excerpt(row.question) + '』という疑問が残っている可能性があります。', action: 'どこまでは自分で説明できそうかな？' });
+      seen: 'この生徒には『' + excerpt(row.question) + '』という疑問が残っている可能性があります。', action: 'この生徒に「どこまでは自分で説明できそうかな？」と聞きます。' });
     used.add(row.student);
     if (used.size >= CONFIG.ai.demoFindingsMax) break;
   }

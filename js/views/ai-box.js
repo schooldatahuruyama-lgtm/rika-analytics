@@ -1,5 +1,5 @@
 import { CONFIG, stageInfo } from '../config.js';
-import { evidenceLink, mapMemoText, replaceMemoMarks } from '../ai-logic.js';
+import { evidenceLink } from '../ai-logic.js';
 import { routeHash } from '../router.js';
 import { axisText, formatDate, gapLabel, lessonLines } from '../view-logic.js';
 import { el } from '../lib/dom.js';
@@ -232,17 +232,11 @@ function studentRow(row, students) {
 
 function memoBody(result, options) {
   const roster = result.roster ?? {};
-  function label(number) {
-    if (!result.roster) return 'ある生徒';
-    const student = options.students.find(s => s.label === number + '番' && s.sid === roster[number]);
-    return student ? student.label : '（番号が変わった生徒）';
-  }
-  const { plan, people, truncated, summary, lesson, improvements, students } =
-    mapMemoText(result, text => replaceMemoMarks(text, label));
+  const { plan, people, truncated, summary, lesson, improvements, students } = result;
   const changed = Object.entries(roster).some(([number, sid]) =>
     !options.students.some(s => s.label === number + '番' && s.sid === sid));
   return el('div', {},
-    changed && el('p', { role: 'alert' }, 'この準備メモを作ったあとで、出席番号が変わった生徒がいます。文の中の番号は、今の生徒とちがうことがあります。作り直してください。'),
+    changed && el('p', { role: 'alert' }, 'この準備メモを作ったあとで、出席番号が変わった生徒がいます。『参考にした記録』のリンクは、確かめられる物だけ付けています。作り直すと確かです。'),
     plan && el('p', {}, '予定: ', plan),
     el('section', { class: 'axis' },
       el('h3', {}, '軸 1　次の授業に入れること'),

@@ -20,7 +20,6 @@ function check(ok) {
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 // ai-logic.js の maskText と同じ形を探す。組と出席番号はブラウザで伏せる。
 function hasPrivateText(text) {
-  if (/[⟦⟧]/.test(text)) return true;
   const plain = text.replace(/[！-～]/g, c => c.normalize('NFKC'))
     .replace(/[\p{Dash}ーｰ]/gu, c => '-'.padEnd(c.length));
   return /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}/i.test(plain);
@@ -156,6 +155,7 @@ const instructions = {
     '数字は、どの項目・どの振り返りを見るかを決めるために使います。',
     'lesson・improvements・students に根拠の鍵を付けます。summary には付けません。',
     '次の授業の準備メモを二軸で書きます。軸 1 は授業（summary・lesson・improvements）、軸 2 は個別の対応（students）です。復習問題は作りません。',
+    'summary・lesson・improvements の文には、生徒の呼び名を書きません（クラス全体の話として書きます）。students の seen・action では、その生徒を『この生徒』と書き、ほかの生徒の呼び名を書きません。',
     'summary は振り返りから見えるクラスのようすを短い文でまとめます。材料のない欄は空の配列にします。',
     'lesson は、いちばん新しい授業の振り返りにある具体的な疑問やつまずきに答える活動にします。補足が要る所やもっと細かくやる所を、次の授業のどこに何分で入れるか書きます。',
     '理由と準備、先生が見せる物、生徒が書く物・比べる物、見届けることを具体的に書きます。問いかけは教室でそのまま言える言葉にします。',
@@ -171,8 +171,8 @@ const instructions = {
       lesson: [{ title: '導入で同じ体積の金属を比べる', why: '重いほど密度が大きいのかという疑問から', prep: '同じ体積の鉄とアルミの立方体、はかり',
         steps: [{ minutes: 5, teacher: '二つを並べて質量を測る', students: '体積と質量を表に書き、密度を比べる' }],
         ask: '質量だけで比べられたのは何が同じだから？', check: '体積をそろえた理由を言えるか', evidence: ['r:（見本）:0', 'c:（見本）'] }],
-      students: [{ student: '（見本の生徒）', kind: 'support', seen: '重さだけで比べてよいか迷っている可能性',
-        action: '鉄を半分に切ると密度も半分になるかな？', evidence: ['r:（見本）:0'] }]
+      students: [{ student: '（見本の生徒）', kind: 'support', seen: 'この生徒は重さだけで比べてよいか迷っている可能性',
+        action: 'この生徒に「鉄を半分に切ると密度も半分になるかな？」と聞きます。', evidence: ['r:（見本）:0'] }]
     })
   ].join('\n'),
   student: [

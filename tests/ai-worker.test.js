@@ -204,6 +204,8 @@ test('3 種類の build 結果から既知の欄だけを渡し、答えの文�
       assert.match(sent.instructions, /lesson.*improvements.*students.*根拠.*summary.*付けません/);
       assert.match(sent.instructions, /見本の呼び名・鍵・文を写しません/);
       const sample = JSON.parse(sent.instructions.split('\n').at(-1));
+      assert.match(sent.instructions, /summary・lesson・improvements の文には、生徒の呼び名を書きません.*seen・action.*この生徒/);
+      assert.match(sample.students[0].seen, /この生徒/);
       assert.equal(sample.students[0].student, '（見本の生徒）');
       assert.deepEqual(sample.lesson[0].evidence, ['r:（見本）:0', 'c:（見本）']);
       const cleaned = cleanResult('class', sample, body.data);
@@ -532,19 +534,22 @@ test('授業番号は鍵・振り返り・授業の一覧で9999まで受け付�
 });
 
 test('予定と準備メモは許した欄だけを渡し、長すぎる文や伏せていない文を断る', async () => {
-  const memo = { ...results.class, roster: { 3: 's99-003' },
-    students: [{ ...results.class.students[0], sid: 's99-003' }], plan: '光', people: 1, v: 2 };
+  const plan = '⟦2⟧、⟦⟦2⟧⟧、⟦2⟧B';
+  const memo = { ...results.class, summary: [plan], roster: { 3: 's99-003' },
+    students: [{ ...results.class.students[0], sid: 's99-003' }], plan, people: 1, v: 2 };
   const payload = { token, kind: 'ask', data: { ...ask, memo } };
-  for (const request of [{ ...body, data: { ...body.data, plan: '光' } }, payload]) {
-    const { calls } = await send({ payload: request });
+  for (const request of [{ ...body, data: { ...body.data, plan } }, payload]) {
+    const { calls, status } = await send({ payload: request });
+    assert.equal(status, 200);
     const sent = JSON.parse(JSON.parse(calls[1].options.body).input);
-    assert.equal((sent.memo ?? sent).plan, '光');
+    assert.equal((sent.memo ?? sent).plan, plan);
     if (sent.memo) {
+      assert.deepEqual(sent.memo.summary, [plan]);
       assert.equal(sent.memo.students[0].seen, '例');
       assert.doesNotMatch(JSON.stringify(sent.memo), /evidence|people|"v"|roster|sid|s99-/);
     }
   }
-  for (const text of ['⟦', '⟧', '⟦5⟧', 's99-111', '0123456789', 'a@example.test', 'あ'.repeat(601)]) {
+  for (const text of ['s99-111', '0123456789', 'a@example.test', 'あ'.repeat(601)]) {
     await fails({ payload: { ...body, data: { ...body.data, plan: text } } }, 400, 'bad', 0);
     await fails({ payload: { ...payload, data: { ...ask, memo: { ...memo, summary: [text] } } } }, 400, 'bad', 0);
   }

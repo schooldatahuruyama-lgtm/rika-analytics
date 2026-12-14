@@ -1,4 +1,3 @@
-import { mapMemoText, replaceMemoMarks } from './ai-logic.js';
 import { createAiClient } from './ai-client.js';
 import { validKey } from './map-edit-logic.js';
 import { unitById } from './map-data.js';
@@ -119,9 +118,9 @@ export function aiActions(net) {
     const { out } = ai;
     const count = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
     const list = (rows, max, valid) => Array.isArray(rows) && rows.length <= max && rows.every(valid);
-    const text = value => typeof value === 'string';
+    const text = value => shortText(value, out.textMax);
     const words = (row, fields) => fields.every(key => text(row?.[key]));
-    const evidence = row => list(row.evidence, out.evidenceMax, text);
+    const evidence = row => list(row.evidence, out.evidenceMax, key => typeof key === 'string');
     const step = row => words(row, ['teacher', 'students']) && count(row.minutes, out.minutesMax);
     const lesson = row => words(row, ['title', 'why', 'prep', 'ask', 'check']) && evidence(row)
       && list(row.steps, out.steps, step) && row.steps.length > 0;
@@ -160,9 +159,7 @@ export function aiActions(net) {
       }
       if (!result || !modelName(row.model) || !Number.isInteger(row.createdAt)
         || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
-      const memo = scope === 'class' && result.v === CONFIG.ai.memoVersion;
-      return { createdAt: row.createdAt, model: row.model,
-        result: memo ? mapMemoText(result, text => replaceMemoMarks(text)) : result };
+      return { createdAt: row.createdAt, model: row.model, result };
     }),
     saveAi: asSource((scope, id, unitId, { createdAt, model, result }) => {
       const path = aiPath(scope, id, unitId);

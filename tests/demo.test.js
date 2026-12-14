@@ -226,6 +226,7 @@ test('練習の予定と質問に準備メモが反映され、他単元は弱�
   assert.match(JSON.stringify(result.lesson), /体積/);
   assert.match(JSON.stringify(result.lesson), /水を使う？/);
   assert.deepEqual(result.students.map(r => r.kind).sort(), ['lost', 'support']);
+  for (const row of result.students) assert.match(row.seen, /この生徒/);
   const answer = await ai.request('ask', { context: { concepts }, memo: result });
   assert.equal(answer.result.answer[0].text.split('\n')[0], '準備メモの『' + result.lesson[0].title + '』をもとに答えます。');
   const empty = (await ai.request('class', { concepts })).result;
