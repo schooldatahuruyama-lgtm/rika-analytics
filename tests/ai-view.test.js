@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import * as view from '../js/view-logic.js';
 import { confirmSend } from '../js/views/ai-box.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +12,9 @@ import * as student from '../js/views/student.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const button = (root, label) => root.querySelectorAll('button').find(b => b.textContent === label);
-const make = '復習問題と振り返りのまとめを作る';
+const make = '準備メモを作る';
+const field = (root, name) => root.querySelectorAll('textarea').find(n => n.dataset.focusKey === 'ai:' + name);
+const detail = (root, key) => root.querySelectorAll('details').find(d => d.getAttribute('data-open-key') === key);
 const show = '送る内容を見る';
 const old = { createdAt: Date.now(), model: '見本', result: {
   findings: [{ kind: 'guess', text: '<b>前の結果</b>', evidence: [] }],
@@ -180,7 +183,7 @@ test('作り直しを断ると送らず、各失敗でも元の結果が残る',
   }
 });
 
-test('質問を先に出し、復習問題と根拠を開いたまま見せる', async () => {
+test('準備メモを先に出し、以前の案では復習問題をたたむ', async () => {
   const { root, draw, get, source } = await page();
   await source.saveAi('class', 'class1', 'light', { ...old, result: {
     reviewQuestions: [{ question: '光は？', answer: '直進', conceptKey: 'c:light/straight' }],
@@ -191,20 +194,14 @@ test('質問を先に出し、復習問題と根拠を開いたまま見せる',
   assert.match(root.textContent, /［事実］/);
   assert.ok(root.querySelector('a').getAttribute('href').startsWith('#/concept/'));
   assert.ok(root.querySelectorAll('a').some(a => a.getAttribute('href').startsWith('#/student/')));
-  const [ask, group] = root.querySelectorAll('.ai-box');
-  assert.equal(ask.querySelector('h2').textContent, '質問する');
-  assert.match(ask.textContent, /例: 屈折でつまずいている生徒に、次の 10 分で何をすればいい？/);
-  assert.ok(!get('質問へ進む'));
-  assert.equal(group.querySelector('h2').textContent, '復習問題と振り返りのまとめ');
-  assert.doesNotMatch(group.textContent, /採用|却下|メモ/);
-  assert.ok(!group.querySelector('input'));
-  assert.deepEqual(group.querySelectorAll('h3').map(h => h.textContent),
-    ['クラス全体の復習問題', '振り返りから読み取れること']);
-  assert.match(group.textContent, /復習問題.*問い: .*答えを見る.*振り返りから読み取れること.*次の授業の案.*教材・授業方法の改善案/s);
-  assert.ok(!group.querySelector('details details'));
+  const [group, ask] = root.querySelectorAll('.ai-box');
+  assert.equal(ask.querySelector('h2').textContent, 'この案について質問する');
+  assert.match(ask.textContent, /例: これを 5 分に縮めて／実験なしでやるには？／3番にはどう声をかける？/);
+  assert.equal(group.querySelector('h2').textContent, '次の授業の準備メモ');
+  assert.doesNotMatch(group.textContent, /採用|却下/);
+  assert.match(group.textContent, /以前の形式で作った案です。.*復習問題.*問い: 光は？.*答えを見る.*振り返りから読み取れること.*次の授業の案.*教材・授業方法の改善案/s);
   const folded = group.querySelectorAll('details').filter(d => d.querySelector('summary').textContent !== '答えを見る');
-  assert.deepEqual(folded.map(d => d.getAttribute('data-open-key')), ['ai:class:nextLesson', 'ai:class:improvements']);
-  assert.deepEqual(folded.map(d => d.querySelector('summary').textContent), ['次の授業の案（1 件）', '教材・授業方法の改善案（1 件）']);
+  assert.deepEqual(folded.map(d => d.getAttribute('data-open-key')), ['ai:class:reviewQuestions', 'ai:class:nextLesson', 'ai:class:improvements']);
   assert.ok(folded.every(d => !d.open && d.querySelector('summary').dataset.focusKey === d.getAttribute('data-open-key')));
 });
 
@@ -213,18 +210,19 @@ test('質問の下書きを保ち、今回の呼び名で質問と履歴を送�
   const { root, source, draw, get } = await page({ confirmSend(data) { sent = data; return true; } });
   await draw();
   assert.ok(get(show).disabled);
-  const input = root.querySelector('textarea');
+  const input = field(root, 'question');
   assert.equal(+input.getAttribute('maxlength'), CONFIG.ai.questionMax);
   input.value = '3番は？';
   input.events.input();
   await draw();
-  assert.equal(root.querySelector('textarea').value, input.value);
+  assert.equal(field(root, 'question').value, input.value);
   assert.ok(!get(show).disabled);
   await get(show).events.click();
   assert.doesNotMatch(sent.question, /3番/);
-  assert.match(root.textContent, /先生: 3番は？AI: ［/);
+  assert.match(root.textContent, /先生: 3番は？AI: /);
+  assert.doesNotMatch(root.textContent, /［事実］|［推定］|根拠: /);
   assert.equal((await source.loadChat('class1', 'light')).length, 1);
-  const next = root.querySelector('textarea');
+  const next = field(root, 'question');
   next.value = '次は？';
   next.events.input();
   await get(show).events.click();
@@ -322,7 +320,7 @@ test('結果を読めない間は作れず、読み直すと印のある案を�
   assert.ok(get(make).disabled);
   await get(make).events.click();
   assert.equal(calls, 0);
-  type(root.querySelector('textarea'), '質問');
+  type(field(root, 'question'), '質問');
   await get(show).events.click();
   assert.equal(calls, 1);
   source.loadAi = async () => ({ ...old, review: { 'findings-0': { state: 'adopted' } } });
@@ -357,7 +355,8 @@ for (const change of ['別の先生', 'ログアウト', '同じ先生で再ロ�
     source.uid = () => uid;
     source.ai.request = () => new Promise(resolve => { finish = resolve; });
     await draw();
-    type(root.querySelector('textarea'), '下書き');
+    type(field(root, 'question'), '下書き');
+    type(field(root, 'plan'), '授業の予定');
     const pending = get(make).events.click();
     await tick();
     if (change === '別の先生') uid = 'b';
@@ -371,7 +370,8 @@ for (const change of ['別の先生', 'ログアウト', '同じ先生で再ロ�
     await pending;
     assert.equal(await source.loadAi('class', 'class1', 'light'), null);
     assert.doesNotMatch(root.textContent, /前の結果|聞いています/);
-    assert.equal(root.querySelector('textarea').value, '');
+    assert.equal(field(root, 'question').value, '');
+    assert.equal(field(root, 'plan').value, '');
   });
 }
 
@@ -388,17 +388,17 @@ test('伏せた質問を保存・表示し、保存できなかった質問も�
   let sent;
   const { root, source, draw, get } = await page({ confirmSend(data) { sent = data; return true; } });
   await draw();
-  type(root.querySelector('textarea'), '3番の s99-003 は？');
+  type(field(root, 'question'), '3番の s99-003 は？');
   await get(show).events.click();
   const [entry] = await source.loadChat('class1', 'light');
   assert.equal(entry.question, '3番の （ID） は？');
   assert.ok(root.textContent.includes(entry.question));
   const save = source.saveChat;
   source.saveChat = async () => { throw new Error(); };
-  type(root.querySelector('textarea'), '未保存の質問');
+  type(field(root, 'question'), '未保存の質問');
   await get(show).events.click();
   source.saveChat = save;
-  type(root.querySelector('textarea'), '続き');
+  type(field(root, 'question'), '続き');
   await get(show).events.click();
   await draw();
   assert.match(root.textContent, /未保存の質問（保存できていません）/);
@@ -527,7 +527,7 @@ test('質問の保存用に長くなった呼び名を途中で切らない', as
   await draw();
   const prefix = '問'.repeat(CONFIG.ai.questionMax - '生徒Z'.length);
   for (const name of ['生徒Z', '生徒A']) {
-    type(root.querySelector('textarea'), prefix + name);
+    type(field(root, 'question'), prefix + name);
     await get(show).events.click();
     const rows = await source.loadChat('class1', 'light');
     assert.equal(rows.length, name === '生徒Z' ? 1 : 2);
@@ -585,10 +585,10 @@ test('質問は新しい 3 件を見せ、4 件目から前の質問にたたむ
     await source.saveChat('class1', 'light', { at, id: 'q-' + at, question: '問' + at, answer: { answer: [] } });
   }
   await draw();
-  assert.ok(!root.querySelector('details'));
-  type(root.querySelector('textarea'), '問4');
+  assert.ok(!detail(root, 'ai:ask:older'));
+  type(field(root, 'question'), '問4');
   await get(show).events.click();
-  const older = root.querySelector('details');
+  const older = detail(root, 'ai:ask:older');
   assert.equal(older.getAttribute('data-open-key'), 'ai:ask:older');
   assert.equal(older.querySelector('summary').dataset.focusKey, 'ai:ask:older');
   assert.equal(older.querySelector('summary').textContent, '前の質問を見る（1 件）');
@@ -596,10 +596,10 @@ test('質問は新しい 3 件を見せ、4 件目から前の質問にたたむ
   assert.match(root.textContent, /問4.*問3.*問2.*前の質問を見る.*問1/s);
   assert.doesNotMatch(older.textContent, /問[234]/);
   older.open = true;
-  type(root.querySelector('textarea'), '問5');
+  type(field(root, 'question'), '問5');
   await get(show).events.click();
-  assert.ok(root.querySelector('details').open);
-  assert.match(root.querySelector('details').textContent, /前の質問を見る（2 件）.*問2.*問1/s);
+  assert.ok(detail(root, 'ai:ask:older').open);
+  assert.match(detail(root, 'ai:ask:older').textContent, /前の質問を見る（2 件）.*問2.*問1/s);
 });
 
 test('小窓は送る文を先に見せ、数や教材は値を残して閉じる', async () => {
@@ -675,7 +675,7 @@ test('AI の根拠から生徒や項目を開き、案を開いた位置にも�
   assert.ok(dialog.open);
   button(dialog, '送る').events.click();
   await pending;
-  type(root.querySelector('main textarea'), '疑問は？');
+  type(field(root, 'question'), '疑問は？');
   const ask = button(root, show).events.click();
   await tick();
   button(document.body.querySelectorAll('dialog').at(-1), '送る').events.click();
@@ -685,8 +685,8 @@ test('AI の根拠から生徒や項目を開き、案を開いた位置にも�
     events.hashchange();
   }
   for (const prefix of ['#/student/', '#/concept/']) {
-    const answer = root.querySelectorAll('main details').at(-1);
-    assert.match(answer.querySelector('summary').textContent, /教材・授業方法の改善案/);
+    const answer = detail(root, 'ai:class:refs');
+    assert.match(answer.querySelector('summary').textContent, /参考にした記録/);
     answer.open = true;
     window.scrollY = 520;
     follow(root.querySelectorAll('main a').find(a => a.getAttribute('href').startsWith(prefix)));
@@ -696,6 +696,188 @@ test('AI の根拠から生徒や項目を開き、案を開いた位置にも�
     follow(back);
     assert.equal(location.hash, '#/ai');
     assert.equal(window.scrollY, 520);
-    assert.ok(root.querySelectorAll('main details').at(-1).open);
+    assert.ok(detail(root, 'ai:class:refs').open);
   }
+});
+
+const memo = {
+  v: 2, plan: '鏡を使う', people: 4, truncated: true, summary: ['角度に疑問'],
+  lesson: [
+    { title: '屈折', why: '角度の疑問', prep: '法線の図', ask: 'どの線？', check: '角の位置',
+      steps: [{ teacher: '図を示す', students: '線を引く', minutes: 3 }, { teacher: '比べる', students: '', minutes: 2 }],
+      evidence: ['c:light/straight'] },
+    { title: '反射', why: '', prep: '', ask: '', check: '', steps: [{ teacher: '映す', students: '', minutes: 0 }], evidence: [] }
+  ],
+  improvements: [{ target: '板書', change: '色を変える', reason: '区別するため', evidence: ['c:light/straight'] }],
+  students: [
+    { student: '99番', kind: 'support', seen: '', action: '図を渡す', evidence: [] },
+    { student: '1番', kind: 'lost', seen: '疑問が残る可能性', action: '', evidence: ['r:1番:0'] },
+    { student: '2番', kind: 'misconception', seen: '向きに迷う可能性', action: '向きを聞く', evidence: [] }
+  ]
+};
+
+test('予定を更新後も保ち、小窓で確かめた文と振り返りの人数を保存する', async () => {
+  let data;
+  const { draw, source, root, get } = await page({ confirmSend: undefined });
+  source.ai.request = async (_, sent) => { data = sent; return reply; };
+  await draw();
+  const plan = field(root, 'plan');
+  assert.equal(+plan.getAttribute('maxlength'), CONFIG.ai.planMax);
+  assert.equal(plan.getAttribute('aria-label'), '次の授業の予定（書かなくてもよい）');
+  type(plan, '全反射へ 1年1組 3番 s99-003');
+  await draw();
+  assert.equal(field(root, 'plan').value, plan.value);
+  const pending = get(make).events.click();
+  await tick();
+  assert.ok(field(root, 'plan').disabled);
+  const dialog = document.body.querySelector('dialog');
+  assert.match(dialog.textContent, /予定あり.*ここを確かめてください.*次の授業の予定.*全反射へ.*振り返り/s);
+  assert.doesNotMatch(dialog.textContent, /1年1組|s99-|\d+番/);
+  assert.equal(data, undefined);
+  button(dialog, '送る').events.click();
+  await pending;
+  assert.ok(dialog.textContent.includes(data.plan));
+  const { result } = await source.loadAi('class', 'class1', 'light');
+  assert.deepEqual(result, { ...reply.result, v: 2, people: new Set(data.reflections.map(r => r.student)).size,
+    plan: data.plan, truncated: data.truncated });
+  assert.ok(!field(root, 'plan').disabled);
+});
+
+test('二軸の順、時間、空欄、名簿のリンク、重複しない参考記録', async () => {
+  const { root, draw, source } = await page();
+  await source.saveAi('class', 'class1', 'light', { ...old, result: memo });
+  await draw();
+  assert.match(root.textContent, /に作成（見本）予定: 鏡を使う/);
+  const axes = root.querySelectorAll('.axis');
+  assert.deepEqual(axes.map(a => a.tag), ['section', 'section']);
+  const [lesson, students] = axes;
+  assert.equal(lesson.querySelector('h3').textContent, '軸 1　次の授業に入れること');
+  assert.match(lesson.textContent, /クラスのようす（振り返り 4 人分から）.*一部の振り返り.*角度に疑問/s);
+  assert.match(lesson.textContent, /屈折（計 5 分）.*「どの線？」.*板書: 色を変える.*なぜ: 区別するため/s);
+  assert.deepEqual(lesson.querySelectorAll('ol li').map(n => n.textContent.trim()), ['図を示す\n生徒: 線を引く（3 分）', '比べる（2 分）', '映す']);
+  assert.equal(lesson.querySelectorAll('details').length, 1);
+  const more = detail(root, 'ai:class:lesson-1');
+  assert.equal(more.querySelector('summary').textContent, 'ほかに入れること: 反射');
+  assert.equal(more.querySelector('summary').dataset.focusKey, 'ai:class:lesson-1');
+  assert.doesNotMatch(more.textContent, /屈折|なぜ|準備|問いかけ|見届けること|生徒:|0 分/);
+  assert.equal(students.querySelector('h3').textContent, '軸 2　個別に見ておきたい生徒');
+  assert.deepEqual(students.querySelectorAll('h4').map(n => n.textContent),
+    ['分かっていない可能性がある（1 人）', 'まちがって覚えている可能性がある（1 人）', '手立てがあるとよい（1 人）']);
+  assert.equal(students.querySelector('a').getAttribute('href'), '#/student/s99-001');
+  assert.equal(students.querySelector('a').dataset.focusKey, 'ai:student:s99-001');
+  assert.deepEqual(students.querySelectorAll('a').map(a => a.textContent), ['1番', '2番']);
+  assert.match(students.textContent, /99番手立て: 図を渡す/);
+  assert.equal(detail(root, 'ai:class:refs').querySelector('summary').textContent, '参考にした記録（2 件）');
+});
+
+test('空の欄には案内を出し、改善と参考記録を省く', async () => {
+  const { root, draw, source } = await page();
+  source.loadAi = async () => ({ ...old, result: { ...memo, summary: [], lesson: [], students: [], improvements: [] } });
+  await draw();
+  assert.match(root.textContent, /振り返りからは、まだ読み取れませんでした。.*次の授業に入れる案は、まだ作れませんでした。.*振り返りからは、特に見ておきたい生徒は読み取れませんでした。/s);
+  assert.doesNotMatch(root.textContent, /教材・教え方の改善|参考にした記録/);
+});
+
+test('軸 1 の文字には全案と改善を入れ、文中の番号と鍵も除く', () => {
+  const text = view.axisText({ ...memo, summary: ['3番と４番の疑問 c:light/straight r:3番:0'] });
+  assert.match(text, /クラスのようす.*疑問.*屈折（計 5 分）.*図を示す.*線を引く.*どの線？.*反射.*映す.*教材・教え方の改善.*板書.*色を変える/s);
+  assert.doesNotMatch(text, /番|c:|r:|図を渡す/);
+});
+
+test('コピー成功と失敗をボタンのそばに知らせる', async t => {
+  const { root, draw, source, get } = await page();
+  source.loadAi = async () => ({ ...old, result: memo });
+  let copied;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async text => {
+    if (copied) throw new Error();
+    copied = text;
+  } } }));
+  await draw();
+  const copy = get('軸 1 をコピー');
+  assert.equal(copy.dataset.focusKey, 'ai:copy');
+  const status = root.querySelector('.axis').querySelectorAll('span').find(n => n.getAttribute('role') === 'status');
+  await copy.events.click();
+  assert.equal(copied, view.axisText(memo));
+  assert.equal(status.textContent, 'コピーしました');
+  await copy.events.click();
+  assert.equal(status.textContent, 'コピーできませんでした。文を長押しして選んでください。');
+});
+
+test('質問に保存済みの新形式だけを添え、小窓で全文を見せ、答えごとに記録をたたむ', async () => {
+  let sent;
+  const { root, draw, source, get } = await page({ confirmSend(data, info) {
+    sent = data;
+    return confirmSend(data, info);
+  } });
+  await source.saveAi('class', 'class1', 'light', old);
+  await draw();
+  globalThis.confirm = () => true;
+  source.ai.request = async (kind, data) => kind === 'class' ? { ...reply, result: {
+    ...memo, students: [{ ...memo.students[0], student: data.reflections[0].student }]
+  } } : { ...reply, result: { answer: [{ kind: 'fact', text: '答えの文', evidence: ['c:light/straight'] }] } };
+  async function send(label) {
+    const pending = get(label).events.click();
+    await tick();
+    const dialog = document.body.querySelector('dialog');
+    assert.doesNotMatch(dialog.textContent, /1年1組|s99-|\d+番/);
+    button(dialog, '送る').events.click();
+    await pending;
+    return dialog;
+  }
+  type(field(root, 'question'), '3番は？');
+  await send(show);
+  assert.ok(!('memo' in sent));
+  type(field(root, 'plan'), '鏡を使う');
+  await send('作り直す');
+  type(field(root, 'plan'), '未送信');
+  type(field(root, 'question'), 'さらに短く');
+  const dialog = await send(show);
+  assert.match(dialog.textContent, /準備メモあり.*ここを確かめてください.*前に作った準備メモ/s);
+  const preview = dialog.querySelectorAll('details').find(d => d.textContent.includes('前に作った準備メモ'));
+  assert.ok(preview.open);
+  assert.equal(sent.memo.plan, '鏡を使う');
+  assert.match(sent.memo.students[0].student, /^生徒[A-Z]+$/);
+  assert.doesNotMatch(dialog.textContent, /未送信/);
+  function check(value) {
+    if (typeof value === 'object') Object.values(value).forEach(check);
+    else assert.ok(preview.textContent.includes(value || '（空欄）'), value);
+  }
+  check(sent.memo);
+  const ask = root.querySelectorAll('.ai-box')[1];
+  assert.match(ask.textContent, /答えの文参考にした記録（1 件）/);
+  assert.doesNotMatch(ask.textContent, /［事実］|［推定］|根拠:/);
+  assert.equal(new Set(ask.querySelectorAll('details').map(d => d.getAttribute('data-open-key'))).size, 2);
+});
+
+test('質問は初回の読みこみを待ち、保存に失敗した案は送らず、作り直し後は新しい案を送る', async () => {
+  let finish;
+  const previews = [];
+  const { draw, source, root, get } = await page({ confirmSend(data) { previews.push(data); return true; } });
+  const load = source.loadAi, save = source.saveAi;
+  await save('class', 'class1', 'light', { ...old, result: memo });
+  source.loadAi = () => new Promise(resolve => { finish = resolve; });
+  source.ai.request = async kind => kind === 'class' ? reply
+    : { model: '見本', result: { answer: [{ text: '例', kind: 'guess', evidence: [] }] } };
+  await draw();
+  source.loadAi = load;
+  function ask() {
+    type(field(root, 'question'), '短くするには？');
+    return get(show).events.click();
+  }
+  const pending = ask();
+  await tick();
+  assert.equal(previews.length, 0);
+  finish({ ...old, result: memo });
+  await pending;
+  assert.deepEqual(previews.at(-1).memo.summary, memo.summary);
+  globalThis.confirm = () => true;
+  source.saveAi = async () => { throw new Error(); };
+  await get('作り直す').events.click();
+  await ask();
+  assert.deepEqual(previews.at(-1).memo.summary, memo.summary);
+  source.saveAi = save;
+  await get('作り直す').events.click();
+  await get('作り直す').events.click();
+  await ask();
+  assert.deepEqual(previews.at(-1).memo.summary, reply.result.summary);
 });
