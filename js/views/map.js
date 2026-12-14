@@ -86,7 +86,7 @@ function connections(ctx, c, save) {
       }
     }
     return item(a, other, false, el('button', {
-      onClick: remove, 'data-focus-key': focus,
+      class: 'secondary', onClick: remove, 'data-focus-key': focus,
       'aria-label': unitById(other.unitId).title + ' ' + other.title + ' とのつながりを消す'
     }, '消す'));
   }

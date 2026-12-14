@@ -6,6 +6,12 @@ import { classesOfYear } from '../store.js';
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const option = (value, label) => el('option', { value }, label);
 
+export function backLink(back) {
+  return back
+    ? el('a', { 'data-focus-key': 'nav:back', href: back.hash }, '← ' + back.label + 'にもどる')
+    : el('a', { 'data-focus-key': 'nav:home', href: routeHash('home') }, '← ホーム');
+}
+
 function controls(store) {
   const select = (id, label, change, ...items) => el('select', {
     id, 'aria-label': label, onChange: e => change(e.target.value)
@@ -16,7 +22,8 @@ function controls(store) {
     select('class', 'クラス', store.selectClass),
     select('unit', '単元', store.selectUnit, grades.map(grade =>
       el('optgroup', { label: grade + '年' }, UNITS.filter(u => u.grade === grade).map(u => option(u.id, u.title))))),
-    el('button', { onClick: store.refresh }, '更新'), el('time', { title: '最後に読みこんだ時刻' }));
+    el('div', { class: 'reload' }, el('button', { class: 'secondary', onClick: store.refresh }, '読み直す'),
+      el('time', { title: '最後に読みこんだ時刻' })));
 }
 
 // 選択肢に変化がないときは開いている選択欄を作り直さない
@@ -28,18 +35,21 @@ function setOptions(select, items) {
 }
 
 export function render(root, ctx) {
-  const { state, source, store, route } = ctx;
+  const { state, source, store, route, navigate } = ctx;
   const ready = state.status === 'ready';
   if (!root.querySelector('main') || ready !== !!root.querySelector('nav')) {
     root.replaceChildren(
       el('header', {}, el('div', { class: 'wrap' },
         el('div', { class: 'toolbar' }, el('h1', {}, '理科学習分析'), ready && controls(store)),
         ready && el('nav', {}, [['home', 'ホーム'], ['growth', '成長と定着'], ['map', '学習内容マップ'], ['ai', 'AI の案']]
-          .map(([name, label]) => el('a', { href: routeHash(name) }, label))))),
+          .map(([name, label]) => {
+            const hash = routeHash(name);
+            return el('a', { href: hash, onClick: e => navigate?.(hash, e) }, label);
+          })))),
       el('div', { class: 'wrap' },
-        source.demo && el('div', { class: 'demo' }, 'これは練習モードです。架空のデータを出しています'),
+        source.demo && el('div', { class: 'demo' }, '練習モード（架空のデータ）'),
         el('div', { class: 'notices', role: 'status' }), el('main'),
-        el('footer', {}, el('button', { 'data-focus-key': 'clear-local', onClick: () => {
+        el('footer', {}, el('button', { class: 'secondary', 'data-focus-key': 'clear-local', onClick: () => {
           if (confirm('この端末に取り置いた記録を消しますか？（記録そのものは消えません）')) store.clearLocal();
         } }, 'この端末のデータを消す'))));
   }
@@ -57,7 +67,7 @@ export function render(root, ctx) {
     }
     const button = root.querySelector('.controls button');
     button.disabled = state.refreshing;
-    button.textContent = state.refreshing ? '読みこみ中…' : '更新';
+    button.textContent = state.refreshing ? '読みこみ中…' : '読み直す';
     const loaded = time.format(state.loadedAt);
     root.querySelector('time').textContent = loaded;
     for (const link of root.querySelectorAll('nav a')) {

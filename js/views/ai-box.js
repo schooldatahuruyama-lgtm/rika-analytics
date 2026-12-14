@@ -26,8 +26,8 @@ const sections = {
   question: '先生の質問', history: 'これまでのやりとり'
 };
 const labels = {
-  title: '名前', grade: '教材の学年', key: '根拠の鍵', counts: '段階ごとの人数', understoodRate: '理解以上の割合',
-  concept: '項目の鍵', text: '問題文', n: '解答人数', rate: '正答率', end: '週の終わり', avg: '平均点',
+  title: '名前', grade: '教材の学年', key: '項目の記号', counts: '段階ごとの人数', understoodRate: '理解以上の割合',
+  concept: '項目の記号', text: '問題文', n: '解答人数', rate: '正答率', end: '週の終わり', avg: '平均点',
   unitTitle: '単元名', index: '授業の番号', date: '日付', student: '呼び名', lesson: '授業の番号',
   level: '自己評価', learned: '分かったこと', question: '疑問', memo: 'メモ', stage: '段階', score: '点',
   count: '出題数', firstTryCount: '初回の数', firstTryCorrect: '初回の正答数', retryCount: 'やり直しの数',
@@ -45,20 +45,59 @@ function valueOf(field, value) {
   return value === '' ? '（空欄）' : value;
 }
 
-// 送る物の全欄をたどる。呼び名と生徒 ID の対応表は受け取らない。
+function reflection(row) {
+  const { student, lesson, level, ...fields } = row;
+  const text = ['learned', 'question', 'memo'];
+  const entries = Object.entries(fields);
+  return el('li', { class: 'lesson' },
+    el('strong', {}, student ?? 'この生徒',
+      lesson != null && '・' + (lesson + 1) + ' 回目の授業', '・自己評価 ', valueOf('level', level)),
+    entries.filter(([key]) => text.includes(key)).map(([key, value]) =>
+      el('div', {}, labels[key], '　', valueOf(key, value))),
+    entries.filter(([key]) => !text.includes(key)).map(([key, value]) =>
+      el('div', {}, el('small', {}, labels[key] ?? key, '　', valueOf(key, value)))));
+}
+
+function previewRows(name, rows) {
+  if (!rows.length) return 'なし';
+  return el('ul', {}, rows.map(row => {
+    if (name === 'reflections') return reflection(row);
+    if (typeof row !== 'object') return el('li', {}, valueOf(name, row));
+    return el('li', {}, el('table', { class: 'records' }, el('tbody', {},
+      Object.entries(row).map(([key, v]) => el('tr', {},
+        el('th', { scope: 'row' }, name === 'history' && key === 'question' ? '質問' : labels[key] ?? key),
+        el('td', {}, valueOf(key, v)))))));
+  }));
+}
+
+function overview(context) {
+  const names = { concepts: '学習項目', problems: '問題', wrongProblems: 'まちがえた問題',
+    weeks: '週', prereqs: '前提', trace: 'さかのぼりの候補', lessons: '授業', reflections: '振り返り' };
+  return Object.entries(names).filter(([name]) => Array.isArray(context[name]))
+    .map(([name, label]) => label + ' ' + context[name].length).join('・');
+}
+
+// 質問の中のクラスのデータも含め、閉じた欄もすべて作る。呼び名の対応表は受け取らない。
 function preview(data) {
-  return Object.entries(data).flatMap(([name, value]) => {
-    if (name === 'context') return preview(value);
-    const title = name === 'concepts' && data.selfEval ? '学習項目と段階' : sections[name];
+  const { context, ...other } = data;
+  const fields = { ...context, ...other };
+  const first = ['question', 'history', 'reflections', 'truncated'];
+  const nodes = [el('h3', {}, 'ここを確かめてください（生徒や先生が書いた文）')];
+  for (const name of first) {
+    if (!Object.hasOwn(fields, name)) continue;
+    const value = fields[name];
+    nodes.push(el('h4', {}, sections[name]), previewRows(name, Array.isArray(value) ? value : [value]));
+  }
+  nodes.push(el('h3', {}, '数や教材の文（名前は入りません）'));
+  for (const [name, value] of Object.entries(fields)) {
+    if (first.includes(name)) continue;
+    const title = name === 'concepts' && data.selfEval ? '学習項目と段階' : sections[name] ?? name;
     const rows = Array.isArray(value) ? value : [value];
-    return [el('h3', {}, title ?? name), !rows.length ? 'なし' : el('ul', {}, rows.map(row => {
-      if (typeof row !== 'object') return el('li', {}, valueOf(name, row));
-      return el('li', {}, el('table', { class: 'records' }, el('tbody', {},
-        Object.entries(row).map(([key, v]) => el('tr', {},
-          el('th', { scope: 'row' }, name === 'history' && key === 'question' ? '質問' : labels[key] ?? key),
-          el('td', {}, valueOf(key, v)))))));
-    }))];
-  });
+    const key = 'ai-preview:' + name;
+    nodes.push(el('details', { 'data-open-key': key },
+      el('summary', { 'data-focus-key': key }, title, '（', rows.length, ' 件）'), previewRows(name, rows)));
+  }
+  return nodes;
 }
 
 export function confirmSend(data, info) {
@@ -79,11 +118,12 @@ export function confirmSend(data, info) {
     el('div', { class: 'ai-preview-body' }, title,
       el('p', {}, '生徒は『生徒A』などの呼び名で送ります。クラス名・出席番号・生徒 ID は送りません。振り返りの文の中に名前が書かれていると、そのまま送られます。下で確かめてください。'),
       el('p', {}, people, '・送る内容は約 ', info.chars, ' 字'),
+      el('p', {}, overview(context)),
       info.truncated && el('p', { class: 'notices' }, '多いので、新しいものだけを送ります'),
       preview(data)),
     el('div', { class: 'items' },
       el('button', { onClick: () => { send = true; dialog.close(); } }, '送る'),
-      el('button', { onClick: () => dialog.close() }, 'やめる')));
+      el('button', { class: 'secondary', onClick: () => dialog.close() }, 'やめる')));
     document.body.append(dialog);
     dialog.showModal();
     title.focus();

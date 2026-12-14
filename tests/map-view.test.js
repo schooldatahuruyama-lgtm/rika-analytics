@@ -106,6 +106,7 @@ test('消すボタンの名前と移動先、組みこみを消して足し直�
   assert.ok(button?.dataset.focusKey);
   button.events.click();
   await tick();
+  assert.equal(button.getAttribute('class'), 'secondary');
   assert.equal(cloudMap.removed[first.id], true);
   assert.equal(document.activeElement.textContent, '前提');
   const [kind, unit, target] = root.querySelectorAll('.map-add select');

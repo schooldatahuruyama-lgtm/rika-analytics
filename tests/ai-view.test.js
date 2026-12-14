@@ -563,3 +563,84 @@ test('質問へ進むと質問の箱まで動き、入力できるときだけ�
     assert.equal(document.activeElement, disabled ? jump : question);
   }
 });
+
+test('小窓は送る文を先に見せ、数や教材は値を残して閉じる', async () => {
+  await page();
+  const data = {
+    context: {
+      unit: { title: '光の世界', grade: 1 }, concepts: [{ key: 'c:light/straight', title: '光の直進' }],
+      problems: [{ key: 'p:xx', concept: 'c:light/straight', text: '教材の問題文', n: 17, rate: 82 }],
+      weeks: [{ key: 'w:0', end: '2026-12-11', avg: 64 }], lessons: [{ index: 2, title: '実験' }],
+      reflections: [{ key: 'r:生徒A:2', student: '生徒A', lesson: 2, level: 3, learned: '直進する', question: '', memo: '鏡を使う' }],
+      truncated: false
+    },
+    history: [{ question: '前の質問', answer: '前の答え' }], question: '今回の質問'
+  };
+  const pending = confirmSend(data, { students: 17, chars: 900 });
+  const dialog = document.body.querySelector('dialog');
+  assert.match(dialog.textContent, /学習項目 1・問題 1・週 1・授業 1・振り返り 1/);
+  assert.match(dialog.textContent, /ここを確かめてください（生徒や先生が書いた文）.*今回の質問.*前の質問.*前の答え.*生徒A・3 回目の授業・自己評価 3.*振り返りの省略.*なし.*数や教材の文（名前は入りません）/s);
+  assert.match(dialog.textContent, /項目の記号/);
+  assert.doesNotMatch(dialog.textContent, /根拠の鍵|項目の鍵|1年1組|s99-|\d+番/);
+  const details = dialog.querySelectorAll('details');
+  assert.equal(details.length, 5);
+  for (const d of details) {
+    const key = d.getAttribute('data-open-key');
+    assert.ok(!d.open && key.startsWith('ai-preview:'));
+    assert.equal(d.querySelector('summary').dataset.focusKey, key);
+    assert.match(d.querySelector('summary').textContent, /（1 件）/);
+    assert.doesNotMatch(d.textContent, /今回の質問|前の質問|前の答え|直進する|鏡を使う/);
+  }
+  function check(value) {
+    if (typeof value === 'object') Object.values(value).forEach(check);
+    else assert.ok(dialog.textContent.includes(value === false ? 'なし' : value === '' ? '（空欄）' : String(value)), String(value));
+  }
+  check(data);
+  assert.notEqual(button(dialog, '送る').getAttribute('class'), 'secondary');
+  assert.equal(button(dialog, 'やめる').getAttribute('class'), 'secondary');
+  dialog.close();
+  assert.equal(await pending, false);
+});
+
+test('個別の小窓は授業の日付・名前・記号と空欄も残す', async () => {
+  await page();
+  const pending = confirmSend({ selfEval: { gap: 'under' }, reflections: [
+    { key: 'r:この生徒:0', lesson: 0, date: '2026-12-05', title: '光の実験', level: null, learned: '', question: '', memo: '' }
+  ] }, { chars: 200 });
+  const dialog = document.body.querySelector('dialog');
+  for (const text of ['2026-12-05', '光の実験', 'r:この生徒:0', '自己評価のほうが低い', 'データなし']) assert.ok(dialog.textContent.includes(text), text);
+  assert.equal(dialog.textContent.match(/（空欄）/g).length, 3);
+  dialog.close();
+  await pending;
+});
+
+test('AI の根拠から生徒や項目を開き、復習問題を開いた位置にもどる', async t => {
+  const root = setupDom();
+  document.body = document.createElement('body');
+  globalThis.location = { search: '?demo=1', hash: '#/ai' };
+  const events = {};
+  globalThis.window = { addEventListener(name, fn) { events[name] = fn; }, scrollTo(x, y) { this.scrollY = y; } };
+  t.mock.method(globalThis, 'setInterval', () => 1);
+  await import('../js/main.js?ai-trail');
+  await tick();
+  const pending = button(root, make).events.click();
+  await tick();
+  button(document.body.querySelector('dialog'), '送る').events.click();
+  await pending;
+  function follow(link) {
+    location.hash = link.getAttribute('href');
+    events.hashchange();
+  }
+  for (const prefix of ['#/student/', '#/concept/']) {
+    root.querySelector('main details').open = true;
+    window.scrollY = 520;
+    follow(root.querySelectorAll('main a').find(a => a.getAttribute('href').startsWith(prefix)));
+    assert.equal(window.scrollY, 0);
+    const back = root.querySelector('main a');
+    assert.equal(back.textContent, '← AI の案にもどる');
+    follow(back);
+    assert.equal(location.hash, '#/ai');
+    assert.equal(window.scrollY, 520);
+    assert.ok(root.querySelector('main details').open);
+  }
+});

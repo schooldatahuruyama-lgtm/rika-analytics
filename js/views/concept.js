@@ -1,3 +1,4 @@
+import { backLink } from './shell.js';
 import { conceptSummary } from '../analysis.js';
 import { CONFIG, STAGES, stageInfo } from '../config.js';
 import { conceptByKey, unitById } from '../map-data.js';
@@ -58,13 +59,13 @@ export function render(root, ctx) {
   const key = unitId + '/' + conceptId;
   const c = conceptByKey(key);
   if (!c) {
-    root.replaceChildren(el('section', {}, 'この項目は、マップにありません'));
+    root.replaceChildren(el('section', {}, backLink(ctx.back), el('p', {}, 'この項目は、マップにありません')));
     return;
   }
   const { analysis } = ctx.state;
   const { distribution: counts, problems: rows, byStage } = conceptSummary(analysis, key);
   root.replaceChildren(el('div', { class: 'dashboard' },
-    el('section', {}, el('h2', {}, unitById(unitId).title + '　' + c.title),
+    el('section', {}, backLink(ctx.back), el('h2', {}, unitById(unitId).title + '　' + c.title),
       el('h3', {}, 'クラスの分布'), stackedBar(counts),
       el('div', { class: 'legend' }, STAGES.map(s =>
         el('span', {}, stageCell({ stage: s.id }), s.label + ' ' + counts[s.id] + ' 人')))),

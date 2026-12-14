@@ -1,3 +1,4 @@
+import { backLink } from './shell.js';
 import { studentBox } from './ai.js';
 import { CONFIG, stageInfo } from '../config.js';
 import { studentDetail } from '../analysis.js';
@@ -9,10 +10,18 @@ import { lineChart, stageCell } from '../lib/charts.js';
 
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const phases = { main: 'ふつう', retry: 'やり直し', check: '確認', review: '復習' };
-const home = () => el('a', { 'data-focus-key': 'nav:home', href: routeHash('home') }, '← ホーム');
 const points = n => n == null ? '未測定' : n + ' 点';
 
-function heading(state, st, pos) {
+function jump(label, section) {
+  const title = section.querySelector('h2');
+  title.setAttribute('tabindex', '-1');
+  return el('button', { 'data-focus-key': 'jump:' + label, onClick: () => {
+    section.scrollIntoView({ block: 'start' });
+    title.focus({ preventScroll: true });
+  } }, label);
+}
+
+function heading({ state, back }, st, pos, sections) {
   const a = state.analysis;
   const link = (s, key, label) => s && el('a', {
     'data-focus-key': 'nav:' + key, href: routeHash('student', { sid: s.sid })
@@ -21,13 +30,14 @@ function heading(state, st, pos) {
   const score = a.unitScores[st.sid].score;
   const self = a.selfEval[st.sid];
   return el('section', {},
-    el('div', { class: 'items' }, home(), link(a.students[pos - 1], 'prev', '前の生徒'), link(a.students[pos + 1], 'next', '次の生徒')),
+    el('div', { class: 'items' }, backLink(back), link(a.students[pos - 1], 'prev', '前の生徒'), link(a.students[pos + 1], 'next', '次の生徒')),
     el('h2', {}, state.index.classes[state.classId].name, '　', st.label, '　', el('small', {}, st.sid)),
     status === 'unread' && el('p', {}, '生徒の情報を読みこめませんでした'),
     status === 'unused' && el('p', {}, '理科クエストを使っていません'),
     el('strong', {}, a.unit.title, '　単元の点 ', points(score), score != null && '（解答から計算）',
       '　自己評価の平均 ', points(self.avg)),
-    self.gap && el('p', {}, gapLabel(self.gap)));
+    self.gap && el('p', {}, gapLabel(self.gap)),
+    el('div', { class: 'items jump' }, sections.map(([label, section]) => jump(label, section))));
 }
 
 function evidence(a, sid) {
@@ -39,7 +49,7 @@ function evidence(a, sid) {
       return el('details', { class: 'evidence', 'data-open-key': key },
         el('summary', { 'data-focus-key': key }, c.title,
           el('span', { class: 'legend' }, stageCell(result), stageInfo(result.stage).label,
-            result.score != null && points(result.score))),
+            result.score != null && '　' + points(result.score))),
         evidenceLines(result).map(line => el('div', {}, line)),
         el('a', { 'data-focus-key': 'concept:' + c.key, href: routeHash('concept', conceptByKey(c.key)) },
           'この項目のクラスの様子を見る'));
@@ -60,7 +70,7 @@ function trace(a, sid) {
       el('a', { 'data-focus-key': 'trace:concept:' + item.key, href: routeHash('concept', conceptByKey(item.key)) }, item.title),
       '」', item.stage === 'unmeasured' && '（まだ測定できていません）',
       'を再確認してみてください。「', item.targets.join('、'), '」のつまずきに関係している可能性があります。'));
-  return el('section', {}, el('h2', {}, 'さかのぼりの候補'), items.length ? items : '候補はありません');
+  return el('section', {}, el('h2', {}, '再確認の候補'), items.length ? items : '候補はありません');
 }
 
 function answersTable(answers, shown) {
@@ -112,12 +122,16 @@ export function render(root, ctx) {
   const pos = a.students.findIndex(s => s.sid === sid);
   const st = a.students[pos];
   if (!st) {
-    root.replaceChildren(el('section', {}, home(), el('p', {}, 'この生徒は、このクラスにいません')));
+    root.replaceChildren(el('section', {}, backLink(ctx.back), el('p', {}, 'この生徒は、このクラスにいません')));
     return;
   }
   const { answers } = studentDetail(a, classData, sid);
   const shown = root.querySelector('.answers tbody')?.childElementCount;
-  root.replaceChildren(el('div', { class: 'dashboard' }, heading(state, st, pos),
-    evidence(a, sid), timeline(state, sid), trace(a, sid), answersTable(answers, shown),
-    reflections(a.selfEval[sid].lessons), studentBox(ctx, sid)));
+  const sections = [
+    ['判定と根拠', evidence(a, sid)], ['点の移り変わり', timeline(state, sid)],
+    ['解答', answersTable(answers, shown)], ['振り返り', reflections(a.selfEval[sid].lessons)],
+    ['AI の案', studentBox(ctx, sid)]
+  ];
+  root.replaceChildren(el('div', { class: 'dashboard' }, heading(ctx, st, pos, sections),
+    trace(a, sid), sections.map(([, section]) => section)));
 }

@@ -19,11 +19,11 @@ const classData = {
   })) } }
 };
 
-function render(view, params, unitId = 'light') {
+function render(view, params, unitId = 'light', back = null) {
   const root = setupDom();
   const loadedAt = new Date(2026, 10, 22).getTime();
   const analysis = analyze({ classData, index, unitId, now: loadedAt });
-  view.render(root, { state: { classData, index, classId: 'c', analysis, loadedAt }, route: { params } });
+  view.render(root, { back, state: { classData, index, classId: 'c', analysis, loadedAt }, route: { params } });
   assert.doesNotMatch(root.textContent, /非表示の氏名/);
   return root;
 }
@@ -42,7 +42,7 @@ test('生徒の記述は文字のまま表示し、解答は30件ずつ増やす
   assert.equal(root.querySelector('details .note').textContent, memo);
   assert.ok(!root.querySelector('img'));
   assert.match(root.textContent, /解答の一覧（全 61 件）/);
-  const more = root.querySelector('button');
+  const more = root.querySelectorAll('button').find(b => b.dataset.focusKey === 'answers-more');
   for (const count of [5, 35, 61]) {
     assert.equal(root.querySelectorAll('.answers tbody tr').length, count);
     assert.equal(more.hidden, count === 61);
@@ -99,7 +99,7 @@ test('自動更新で開いたメモと操作位置、解答の件数を保つ',
   t.mock.method(globalThis, 'setInterval', fn => { refresh = fn; return 1; });
   await import('../js/main.js?detail');
   await new Promise(resolve => setImmediate(resolve));
-  root.querySelector('main button').events.click();
+  root.querySelectorAll('button').find(b => b.dataset.focusKey === 'answers-more').events.click();
   const shown = root.querySelector('.answers tbody').childElementCount;
   window.scrollY = 240;
   const before = root.querySelector('.lesson details');
@@ -154,4 +154,68 @@ test('分布の次に段階別の生徒を出し、問題は先頭だけを見�
   assert.equal(more.querySelector('summary').dataset.focusKey, 'problems-more');
   assert.equal(more.querySelector('summary').textContent, '残り 11 問を見る');
   assert.equal(more.querySelector('tbody').childElementCount, 11);
+});
+
+test('再確認の候補を先に置き、ボタンで各欄の見出しに移る', () => {
+  const root = render(student, { sid: 'a' });
+  const sections = root.querySelectorAll('section');
+  assert.deepEqual(sections.slice(1).map(s => s.querySelector('h2').textContent), [
+    '再確認の候補', '学習項目ごとの判定と根拠', '単元の点の移り変わり', '解答の一覧（全 61 件）', '授業ごとの振り返り', 'AI の案'
+  ]);
+  assert.match(root.textContent, /未理解　0 点/);
+  const buttons = sections[0].querySelectorAll('.jump button');
+  assert.deepEqual(buttons.map(b => b.textContent), ['判定と根拠', '点の移り変わり', '解答', '振り返り', 'AI の案']);
+  buttons.forEach((button, i) => {
+    const section = sections[i + 2];
+    let options;
+    section.scrollIntoView = value => { options = value; };
+    assert.equal(button.dataset.focusKey, 'jump:' + button.textContent);
+    button.events.click();
+    assert.deepEqual(options, { block: 'start' });
+    assert.equal(document.activeElement, section.querySelector('h2'));
+    assert.equal(document.activeElement.getAttribute('tabindex'), '-1');
+  });
+});
+
+test('生徒と項目の先頭には来た道かホームへのリンクがある', () => {
+  for (const [view, params] of [[student, { sid: 'a' }], [concept, { unitId: 'light', conceptId: 'straight' }]]) {
+    const home = render(view, params).querySelector('a');
+    assert.equal(home.textContent, '← ホーム');
+    assert.equal(home.getAttribute('href'), '#/');
+    const back = render(view, params, 'light', { hash: '#/ai', label: 'AI の案' }).querySelector('a');
+    assert.equal(back.textContent, '← AI の案にもどる');
+    assert.equal(back.getAttribute('href'), '#/ai');
+    assert.equal(back.dataset.focusKey, 'nav:back');
+  }
+});
+
+test('もどると開閉と位置が戻り、ナビとクラス変更で来た道を忘れる', async t => {
+  const root = setupDom();
+  globalThis.location = { search: '?demo=1', hash: '' };
+  const events = {};
+  globalThis.window = { addEventListener(name, fn) { events[name] = fn; }, scrollTo(x, y) { this.scrollY = y; } };
+  t.mock.method(globalThis, 'setInterval', () => 1);
+  await import('../js/main.js?trail');
+  await new Promise(resolve => setImmediate(resolve));
+  function go(hash) {
+    location.hash = hash;
+    events.hashchange();
+  }
+  const back = () => root.querySelector('main a');
+  root.querySelector('details').open = true;
+  window.scrollY = 370;
+  go('#/student/s99-001');
+  assert.equal(window.scrollY, 0);
+  assert.equal(back().textContent, '← ホームにもどる');
+  go(back().getAttribute('href'));
+  assert.equal(window.scrollY, 370);
+  assert.ok(root.querySelector('details').open);
+  go('#/student/s99-001');
+  root.querySelector('nav a').events.click({});
+  go('#/');
+  assert.equal(window.scrollY, 0);
+  assert.ok(!root.querySelector('details').open);
+  go('#/student/s99-001');
+  await root.querySelector('#class').events.change({ target: { value: 'class2' } });
+  assert.equal(back().textContent, '← ホーム');
 });

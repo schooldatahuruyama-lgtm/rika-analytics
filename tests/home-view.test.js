@@ -141,3 +141,13 @@ test('記録と設定だけを末尾にまとめ、教材が無い時も読み�
     assert.match(root.querySelector('.insights').textContent, /読みこめませんでした/);
   }
 });
+
+test('上の欄に読み直すボタンとナビを出し、練習の帯を短くする', () => {
+  const root = setupDom();
+  const state = { index, classData, status: 'ready', years: [2026], year: 2026, classId: 'c', notices: [] };
+  shell.render(root, { state, store: { refresh() {} }, route: {}, source: { demo: true } });
+  assert.equal(root.querySelector('header button').textContent, '読み直す');
+  for (const area of ['header', 'footer']) assert.equal(root.querySelector(area + ' button').getAttribute('class'), 'secondary');
+  assert.equal(root.querySelector('.demo').textContent, '練習モード（架空のデータ）');
+  assert.deepEqual(root.querySelectorAll('nav a').map(n => n.textContent), ['ホーム', '成長と定着', '学習内容マップ', 'AI の案']);
+});

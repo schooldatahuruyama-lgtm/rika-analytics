@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from '../js/analysis.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
-import { evidenceLines, formatDate, gapLabel, groupTrace, rikaStatus, studentTimeline } from '../js/view-logic.js';
+import { backLabel, evidenceLines, formatDate, gapLabel, groupTrace, rikaStatus, studentTimeline } from '../js/view-logic.js';
 
 const lastAt = new Date(2026, 1, 3, 23, 59).getTime();
 
@@ -41,8 +41,8 @@ test('同じ前提をまとめ、関係する項目の数、近さ、マップ�
 });
 
 test('自己評価との差の向き', () => {
-  assert.equal(gapLabel('over'), '自信が高い（自己評価 > 実際）');
-  assert.equal(gapLabel('under'), '自信が低い（自己評価 < 実際）');
+  assert.equal(gapLabel('over'), '自己評価のほうが高い（自己評価 > 解答からの点）');
+  assert.equal(gapLabel('under'), '自己評価のほうが低い（自己評価 < 解答からの点）');
   assert.equal(gapLabel(null), '');
 });
 
@@ -67,4 +67,12 @@ test('生徒の週とクラスの週がそろい、未測定の週も残る', as
   assert.equal(points.at(-1).score, a.unitScores['s99-001'].score);
   assert.ok(points.some(p => p.score !== null));
   assert.deepEqual(timeline('s99-007'), a.weeks.map(({ end }) => ({ end, score: null })));
+});
+
+test('もどる先の画面名は生徒の呼び名とマップの項目名を使う', () => {
+  const students = [{ sid: 'a', label: '7番' }];
+  for (const [hash, label] of [['#/', 'ホーム'], ['#/student/a', '7番の学習状況'], ['#/student/b', '前の画面'],
+    ['#/concept/light/straight', '光の直進'], ['#/growth', '成長と定着'], ['#/map', '学習内容マップ'], ['#/ai', 'AI の案']]) {
+    assert.equal(backLabel(hash, students), label);
+  }
 });
