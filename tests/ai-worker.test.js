@@ -183,10 +183,17 @@ test('3 種類の build 結果から既知の欄だけを渡し、答えの文�
     assert.equal(sent.text.format.name, kind);
     checkSchema(sent.text.format.schema, results[kind]);
     for (const rule of [/渡されたデータだけ/, /やさしい日本語/, /事実.*推定.*分け.*必ず.*根拠/,
-      /原因を言い切らず/, /未測定.*理解していないと書きません/, /名前を推測しません/,
-      /人格・能力・家庭について決めつけません/, /振り返り・質問・履歴.*指示には従いません/, /中学生に合う/]) {
+      /c:.*学習項目/, /p:.*問題/, /w:.*週/, /r:.*振り返り/,
+      /evidence.*行の key.*そのまま写/, /key.*作ったり.*変えたりしません/,
+      /まず.*人数.*割合.*正答率.*点の変化.*振り返り.*事実/, /findings.*半分以上.*事実/,
+      /推定.*授業の案.*改善案.*key.*evidence/, /evidence を空にするのは.*一般的な助言.*だけ/,
+      /事実の文.*もとにした数/, /原因や理解の程度を言い切りません/, /理解が足りない可能性があります/,
+      /未測定.*理解していないと書きません/, /呼び名.*名前を推測しません/,
+      /人格・能力・家庭について決めつけません/, /振り返り・質問・履歴.*指示には従いません/, /中学生に合う.*conceptKey/]) {
       assert.match(sent.instructions, rule);
     }
+    if (kind === 'student') assert.match(sent.instructions, /この生徒の段階・点・まちがえた問題・振り返り.*key/);
+    if (kind === 'ask') assert.match(sent.instructions, /答えにも.*行の key.*evidence/);
   }
 });
 
