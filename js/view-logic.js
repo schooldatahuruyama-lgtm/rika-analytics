@@ -95,5 +95,6 @@ export function axisText(result) {
     lines.push(row.target + ': ' + row.change);
     if (row.reason) lines.push('なぜ: ' + row.reason);
   }
-  return lines.join('\n');
+  // 文に根拠の鍵がまぎれていても、コピーには入れない（鍵には出席番号が入ることがある）。
+  return lines.join('\n').replace(/r:[^:\s]+:\d+|[cpw]:[\w./-]+/g, ' ');
 }
