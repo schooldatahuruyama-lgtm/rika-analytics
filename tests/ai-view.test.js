@@ -11,6 +11,7 @@ import { CONFIG } from '../js/config.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
 import * as ai from '../js/views/ai.js';
 import * as student from '../js/views/student.js';
+import * as home from '../js/views/home.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const button = (root, label) => root.querySelectorAll('button').find(b => b.textContent === label);
@@ -943,4 +944,31 @@ test('準備メモの文を画面・コピー・質問で別の生徒の番号�
     assert.ok(root.querySelector('.axis').textContent.includes(text));
     assert.ok(view.axisText(result).includes(text));
   }
+});
+
+test('ホームでもAIは確認するまで送らず、画面移動で下書きを保ち送信待ちを取り消す', async () => {
+  const root = setupDom();
+  const source = createDemoSource({ now: Date.now, demoDelayMs: 0 });
+  const index = await source.loadIndex();
+  const classData = await source.loadClass('class1');
+  const state = { index, classData, classId: 'class1', unitId: 'light' };
+  state.analysis = analyze({ ...state, now: Date.now() });
+  let calls = 0, previews = 0, finish;
+  source.ai.request = async () => { calls++; return reply; };
+  const ctx = { store: {}, source, state, route: { name: 'home', params: {} }, confirmSend: async () => { previews++; return true; } };
+  home.render(root, ctx);
+  await tick();
+  assert.equal(calls, 0);
+  field(root, 'plan').value = '最初の10分で確認する'; field(root, 'plan').events.input();
+  field(root, 'question').value = '実験なしで行うには？'; field(root, 'question').events.input();
+  root.replaceChildren(); ctx.route.name = 'ai'; ai.render(root, ctx);
+  assert.equal(field(root, 'plan').value, '最初の10分で確認する');
+  assert.equal(field(root, 'question').value, '実験なしで行うには？');
+  const original = source.loadAi;
+  source.loadAi = () => new Promise(resolve => { finish = resolve; });
+  const pending = button(root, make).events.click();
+  root.replaceChildren(); ctx.route.name = 'home'; home.render(root, ctx);
+  source.loadAi = original; finish(null); await pending;
+  assert.equal(previews, 0); assert.equal(calls, 0);
+  assert.equal(button(root, make).disabled, false);
 });

@@ -110,7 +110,7 @@ function note(lesson, field, label) {
 function reflections(lessons) {
   return el('section', {}, el('h2', {}, '授業ごとの振り返り'),
     !lessons.length && 'まだ記録がありません',
-    lessons.map(l => {
+    [...lessons].reverse().map(l => {
       const notes = [note(l, 'learned', '分かったこと'), note(l, 'question', '疑問'), note(l, 'memo', 'メモ')].filter(Boolean);
       return el('div', { class: 'lesson' }, el('h3', {}, l.date, '　', l.title, '　自己評価 ', l.level ?? '—'),
         notes.length ? notes : '記入なし');
@@ -134,10 +134,11 @@ export function render(root, ctx) {
   const { answers } = studentDetail(a, classData, sid);
   const shown = ctx.restore?.answers ?? snapshot(root).answers;
   const sections = [
+    ['振り返り', reflections(a.selfEval[sid].lessons)],
+    ['AI の案', studentBox(ctx, sid)],
     ['判定と根拠', evidence(a, sid)], ['点の移り変わり', timeline(state, sid)],
-    ['解答', answersTable(answers, shown)], ['振り返り', reflections(a.selfEval[sid].lessons)],
-    ['AI の案', studentBox(ctx, sid)]
+    ['解答', answersTable(answers, shown)]
   ];
   root.replaceChildren(el('div', { class: 'dashboard' }, heading(ctx, st, pos, sections),
-    trace(a, sid), sections.map(([, section]) => section)));
+    sections.map(([, section]) => section), trace(a, sid)));
 }

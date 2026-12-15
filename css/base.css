@@ -1,15 +1,15 @@
 :root {
-  --stage-applied: #1b5e9e;
-  --stage-retained: #2e8b57;
-  --stage-understood: #8fbf6a;
-  --stage-partial: #e8b84a;
-  --stage-none: #d2603a;
+  --stage-applied: #456d9b;
+  --stage-retained: #3c8469;
+  --stage-understood: #9dcbb1;
+  --stage-partial: #e5c885;
+  --stage-none: #e4a39d;
   --stage-unmeasured: #d9d9d9;
-  --accent: #135c73;
-  --border: #dce3e7;
+  --accent: #345f8c;
+  --border: #e1e7ee;
   font-family: system-ui, sans-serif;
-  color: #202d36;
-  background: #f4f6f8;
+  color: #18283b;
+  background: #f6f8fb;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -25,7 +25,7 @@ a:hover { background: #e9f4f6; }
 summary { line-height: 44px; }
 button, select { border-radius: 7px; font: inherit; padding: .4rem .75rem; }
 button { background: var(--accent); border: none; color: white; font-weight: 600; }
-button:disabled, select:disabled { opacity: .65; cursor: wait; }
+button:disabled, select:disabled { opacity: .65; cursor: not-allowed; }
 select { color: inherit; background: white; border: 1px solid #acbbc3; max-width: 100%; }
 :focus-visible { outline: 3px solid #1148aa; outline-offset: 1px; }
 section, dialog { padding: 1.25rem; background: white; border: 1px solid var(--border); border-radius: 12px; }

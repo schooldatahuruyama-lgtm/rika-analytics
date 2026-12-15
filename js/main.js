@@ -13,6 +13,7 @@ import * as shell from './views/shell.js';
 import * as login from './views/login.js';
 import * as home from './views/home.js';
 import * as student from './views/student.js';
+import * as students from './views/students.js';
 import * as concept from './views/concept.js';
 import * as growth from './views/growth.js';
 import * as map from './views/map.js';
@@ -33,7 +34,7 @@ async function createSource() {
 const source = await createSource();
 const store = createStore({ source, analyze, config: CONFIG, now, setInterval, clearInterval });
 const root = document.getElementById('app');
-const views = { home, student, concept, growth, map, ai };
+const views = { home, student, students, concept, growth, map, ai };
 const trail = createTrail();
 let previous, navHash;
 if (window.history) window.history.scrollRestoration = 'manual';
@@ -82,7 +83,8 @@ function draw() {
   }
   const last = trail.last();
   const back = last && { hash: last.hash, label: backLabel(last.hash, analysis.students) };
-  const ctx = { state, store, route, source, back, navigate, restore: restored?.view };
+  const ctx = { state, store, route, source, back, navigate,
+    restore: restored?.view ?? (samePage ? views[route.name].snapshot?.(root) : undefined) };
   const focusKey = document.activeElement?.dataset.focusKey;
   const openKeys = samePage || sameMap ? opened() : restored?.open;
   const main = shell.render(root, ctx);

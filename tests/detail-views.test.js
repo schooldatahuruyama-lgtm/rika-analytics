@@ -142,7 +142,8 @@ test('判定の根拠は項目ごとに閉じ、項目へのリンクは中に�
 });
 
 test('振り返りは記入した欄だけ出し、全部空なら記入なしを一度だけ出す', () => {
-  const [partial, empty] = render(student, { sid: 'a' }).querySelectorAll('.lesson');
+  const [empty, partial] = render(student, { sid: 'a' }).querySelectorAll('.lesson');
+  assert.match(empty.querySelector('h3').textContent, /2026-11-21/);
   assert.equal(empty.textContent, empty.querySelector('h3').textContent + '記入なし');
   assert.equal(partial.querySelectorAll('.note').length, 2);
   assert.doesNotMatch(partial.textContent, /疑問|記入なし/);
@@ -164,17 +165,17 @@ test('分布の次に段階別の生徒を出し、問題は先頭だけを見�
   assert.equal(more.querySelector('tbody').childElementCount, 11);
 });
 
-test('再確認の候補を先に置き、ボタンで各欄の見出しに移る', () => {
+test('振り返りとAIを先に置き、ボタンで各欄の見出しに移る', () => {
   const root = render(student, { sid: 'a' });
   const sections = root.querySelectorAll('section');
   assert.deepEqual(sections.slice(1).map(s => s.querySelector('h2').textContent), [
-    '再確認の候補', '学習項目ごとの判定と根拠', '単元の点の移り変わり', '解答の一覧（全 61 件）', '授業ごとの振り返り', 'AI の案'
+    '授業ごとの振り返り', 'AI の案', '学習項目ごとの判定と根拠', '単元の点の移り変わり', '解答の一覧（全 61 件）', '再確認の候補'
   ]);
   assert.match(root.textContent, /未理解　0 点/);
   const buttons = sections[0].querySelectorAll('.jump button');
-  assert.deepEqual(buttons.map(b => b.textContent), ['判定と根拠', '点の移り変わり', '解答', '振り返り', 'AI の案']);
+  assert.deepEqual(buttons.map(b => b.textContent), ['振り返り', 'AI の案', '判定と根拠', '点の移り変わり', '解答']);
   buttons.forEach((button, i) => {
-    const section = sections[i + 2];
+    const section = sections[i + 1];
     let options;
     section.scrollIntoView = value => { options = value; };
     assert.equal(button.dataset.focusKey, 'jump:' + button.textContent);

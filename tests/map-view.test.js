@@ -403,7 +403,7 @@ test('上のバーを更新しても今いる場所のリンクには現在の�
   const { root, ctx } = await setup([], true, '#/map/light');
   render(shell.render(root, ctx), ctx);
   shell.render(root, ctx);
-  const map = root.querySelectorAll('header nav a').find(a => a.hash === '#/map');
+  const map = root.querySelectorAll('nav a').find(a => a.hash === '#/map');
   assert.equal(map.getAttribute('aria-current'), 'page');
   assert.equal(root.querySelector('.map-crumbs a').getAttribute('aria-current'), undefined);
 });

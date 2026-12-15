@@ -66,6 +66,7 @@ test('更新時にスクロールと操作位置を戻し、小窓の閉じる�
   await new Promise(resolve => setImmediate(resolve));
   window.scrollY = 240;
   root.querySelector('.heatmap').scrollLeft = 60;
+  root.querySelector('.heatmap').scrollTop = 120;
   const cell = () => root.querySelector('.heatmap button');
   cell().focus();
   await refresh();
@@ -73,6 +74,7 @@ test('更新時にスクロールと操作位置を戻し、小窓の閉じる�
   assert.deepEqual(cell().options, { preventScroll: true });
   assert.equal(window.scrollY, 240);
   assert.equal(root.querySelector('.heatmap').scrollLeft, 60);
+  assert.equal(root.querySelector('.heatmap').scrollTop, 120);
   cell().events.click();
   const close = root.querySelector('dialog button');
   await refresh();
@@ -126,7 +128,8 @@ test('弱い項目と支援の候補を順に絞り、理由と人数を添え�
   assert.match(gaps.textContent, /（自己評価のほうが高い）/);
   assert.match(many.textContent, /データ不足です。未理解ではありません/);
   assert.ok(!root.querySelector('.dashboard').textContent.includes('記録と設定の確認'));
-  assert.equal(root.querySelectorAll('section').at(-1).querySelector('h2').textContent, '生徒 × 学習項目');
+  assert.equal(root.querySelector('.heatmap-panel').querySelector('h2').textContent, '生徒 × 学習項目');
+  assert.equal(root.querySelectorAll('.metric').length, 3);
 });
 
 test('記録と設定だけを末尾にまとめ、教材が無い時も読みこみ失敗は上に残す', () => {
@@ -149,5 +152,5 @@ test('上の欄に読み直すボタンとナビを出し、練習の帯を短�
   assert.equal(root.querySelector('header button').textContent, '読み直す');
   for (const area of ['header', 'footer']) assert.equal(root.querySelector(area + ' button').getAttribute('class'), 'secondary');
   assert.equal(root.querySelector('.demo').textContent, '練習モード（架空のデータ）');
-  assert.deepEqual(root.querySelectorAll('nav a').map(n => n.textContent), ['ホーム', '成長と定着', '学習内容マップ', 'AI の案']);
+  assert.deepEqual(root.querySelectorAll('nav a').map(n => n.textContent), ['ホーム', '生徒別分析', '成長と定着', '学習内容マップ', 'AI の案']);
 });
