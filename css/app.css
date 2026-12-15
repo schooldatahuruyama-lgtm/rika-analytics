@@ -179,6 +179,24 @@ details[open] > summary { margin-bottom: .5rem; }
   border-radius: 7px;
 }
 .ai-box textarea { width: 100%; resize: vertical; }
+.ai-box label textarea { display: block; margin-top: .4rem; }
+.ai-box label + p { margin-top: .25rem; }
+.axis {
+  margin: 1rem 0;
+  padding: clamp(.75rem, 3vw, 1.25rem);
+  border-left: .4rem solid var(--accent);
+}
+.axis + .axis { border-left-color: var(--stage-partial); }
+.axis h3 { font-size: 1.25rem; margin: 0 0 1rem; }
+.axis h4 { margin: 1rem 0 .4rem; }
+.axis .lesson h4 { margin-top: 0; }
+.axis p { margin: .5rem 0 1rem; }
+.axis ol { line-height: 1.8; padding-left: 1.6rem; margin-top: .4rem; }
+.axis li { margin-bottom: .6rem; white-space: pre-line; }
+.axis .prompt { padding: .75rem; background: #e9f4f6; border-radius: 7px; font-weight: bold; }
+.axis .items { margin: .75rem 0; }
+.ai-box a { max-width: 100%; }
+.ai-box .lesson details[data-open-key$=":refs"] { font-size: smaller; }
 button.secondary { color: var(--accent); background: white; border: 1px solid var(--accent); }
 .ai-preview { width: min(92%, 48rem); max-height: 90vh; overflow: hidden; }
 .ai-preview[open] { display: flex; flex-direction: column; gap: .75rem; }

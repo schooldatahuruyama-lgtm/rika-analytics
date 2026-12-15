@@ -32,14 +32,16 @@ export const CONFIG = {
   view: { backMax: 20, answerFirst: 5, answerPageSize: 30, supportTop: 5, weakTop: 3, foldLength: 120 },
   demo: { retryRate: 0.5, retryCorrectRate: 0.8, retryDelayMs: 30000, extraRate: 0.2, extraDelayMs: 60000 },
   ai: {
+    memoVersion: 2,
+    demoMinutes: { refract: [2, 3, 3], mirror: [2, 3], activity: [2, 3] },
     chatShow: 3, demoFindingsMax: 2, demoQuestionChars: 30,
     demoDelayMs: 300, maxDateMs: 8.64e15, // ブラウザだけで使う待ち時間と日時の上限
     timeoutMs: 60000, maxBodyBytes: 200000, envelopeBytes: 200, textMax: 400, reflectionsMaxStudents: 60, reflectionsMaxChars: 24000,
-    problemsMax: 20, wrongProblemsMax: 10, questionMax: 500, historyTurns: 6, chatKeep: 20,
+    problemsMax: 20, wrongProblemsMax: 10, questionMax: 500, planMax: 300, historyTurns: 6, chatKeep: 20,
     resultMaxChars: 60000, noteMax: 200,
     tokenMax: 4096, maxOutputTokens: 8192, materialMax: 200, conceptsMax: 100, weeksMax: 60, lessonsMax: 100,
-    historyAnswerMax: 800, scanRowsFactor: 5, scanTextFactor: 4, reviewQuestionsMin: 3, tasksMin: 2,
-    out: { findings: 8, nextLesson: 5, reviewQuestions: 5, improvements: 5, talk: 3, tasks: 4, answer: 6, textMax: 600, evidenceMax: 6 }
+    historyAnswerMax: 800, scanRowsFactor: 5, scanTextFactor: 4, tasksMin: 2,
+    out: { summary: 3, lesson: 3, steps: 5, students: 12, minutesMax: 50, improvements: 2, findings: 8, talk: 3, tasks: 4, answer: 6, textMax: 600, evidenceMax: 6 }
   },
   // 前提のさかのぼり
   trace: { maxDepth: 3 },

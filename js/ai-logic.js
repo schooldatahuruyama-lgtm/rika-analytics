@@ -28,27 +28,32 @@ export function maskText(text, { names = [] } = {}) {
   return hideText(text, names);
 }
 
-function hideText(text, names, labels, history = false) {
+function hideText(text, names, labels, stored = false) {
   if (typeof text !== 'string' || !text) return '';
   // 照合用の文字だけ半角にし、伏せない部分は元の表記を残す。
   const plain = plainText(text);
-  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}|(?:\d{1,2}|[a-z])\s*年\s*(?:\d{1,2}|[a-z])\s*組|[a-z]\s*組|\d{1,2}\s*組(?=\s*\d{1,2}\s*番(?!目))|(?<!\d)(\d{1,2})\s*番(?!目)/gi;
+  const pattern = /(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+|s\d{2}\s*-\s*\d{3}|\d(?:[\s-]*\d){9,}|(?:\d{1,3}|[a-z])\s*年\s*(?:\d{1,3}|[a-z])\s*組|[a-z]\s*組|\d{1,3}\s*組\s*\d{1,3}\s*番(?!目(?!線))|(?<!\d)(\d{1,3})\s*番(?!目(?!線))/gi;
   const spans = [];
   for (const match of plain.matchAll(pattern)) {
     const [value, number] = match;
     let replacement = '（番号）';
     if (number) replacement = '（番）';
     else if (value.includes('@')) replacement = '（メール）';
-    else if (value.endsWith('組')) replacement = '（組）';
+    else if (value.includes('組')) replacement = '（組）';
     else if (/^s/i.test(value)) replacement = '（ID）';
     spans.push({ start: match.index, end: match.index + value.length, replacement, number });
   }
+  for (const match of plain.matchAll(/出席番号[\sはが:=]*(\d{1,3})(?!\d)/g)) {
+    const end = match.index + match[0].length;
+    spans.push({ start: end - match[1].length, end, replacement: '（番）' });
+  }
   // 保存時に付けた番号は「目」の前でも残さない。全角の数字は照合用に半角になっている。
-  if (history) {
+  if (stored) {
     for (const match of plain.matchAll(/(\d(?:\s*\d)*)\s*番/g)) {
       // 問題番号などがつながった古い履歴は、末尾から出席番号を推測しない。
-      const digits = match[1].replace(/\s/g, '');
-      spans.push({ start: match.index, end: match.index + match[0].length,
+      const digits = match[1];
+      const end = match.index + match[0].length;
+      spans.push({ start: match.index, end,
         replacement: '（番）', number: /^\d{1,3}$/.test(digits) ? digits : null });
     }
   }
@@ -72,7 +77,7 @@ function hideText(text, names, labels, history = false) {
     }
     // 表示名との重なりで末尾が変わる場合も、呼び名と英数字の連結を避ける。
     if (number && labels && offset === end && !/[a-z0-9]/i.test(plain.charAt(end))) {
-      result += labels.get(String(Number(number))) ?? (history ? '（番）' : 'ある生徒');
+      result += labels.get(String(Number(number))) ?? (stored ? '（番）' : 'ある生徒');
     } else {
       result += replacement;
     }
@@ -179,6 +184,12 @@ function fitBody(data, ai) {
   const context = data.context ?? data;
   const rows = context.reflections;
   if (bytes(data) <= limit) return true;
+  for (const field of ['students', 'improvements']) {
+    if (!data.memo?.[field]?.length) continue;
+    delete data.memo[field];
+    data.memo.truncated = true;
+    if (bytes(data) <= limit) return true;
+  }
   if (!rows.length) return false;
   rows.pop();
   context.truncated = true;
@@ -197,7 +208,7 @@ function finish(data, ai, measured) {
   return { data, info };
 }
 
-export function buildClassData({ analysis, classData, index, config = CONFIG, random }) {
+export function buildClassData({ analysis, classData, index, config = CONFIG, random, plan }) {
   const { ai } = config;
   const a = analysis;
   const names = classNames(index);
@@ -224,6 +235,9 @@ export function buildClassData({ analysis, classData, index, config = CONFIG, ra
     ...reflectionsOf(a, lessons, labels, ai, names)
   };
   if (book.truncated) data.truncated = true;
+  const masked = maskText(plan, { names }).trim();
+  if (masked) data.plan = cut(masked, ai.planMax);
+  if (masked.length > ai.planMax) data.truncated = true;
   const request = finish(data, ai, a.overview.measured);
   if (!request) return null;
   labels.sent = new Set(data.reflections.map(r => r.student));
@@ -286,7 +300,37 @@ function answerText(answer, hide, max) {
   return cut(result, max);
 }
 
-export function buildAskData({ classRequest, question, history = [], numberOf, index }) {
+const studentKinds = ['lost', 'misconception', 'support'];
+
+// 質問に使う文は通常の伏せだけをかけ、個別の行は生徒IDで選ぶ。
+function memoData(memo, names, sent, ai) {
+  const hide = value => maskText(value, { names });
+  const { out } = ai;
+  const text = value => cut(hide(value), out.textMax);
+  const rows = (row, field) => {
+    const items = own(row, field);
+    return Array.isArray(items) ? items.slice(0, out[field]) : [];
+  };
+  const words = (row, fields) => Object.fromEntries(fields.map(key => [key, text(own(row, key))]));
+  const data = {
+    summary: rows(memo, 'summary').map(text),
+    lesson: rows(memo, 'lesson').map(row => ({
+      ...words(row, ['title', 'why', 'prep', 'ask', 'check']),
+      steps: rows(row, 'steps').map(step => words(step, ['teacher', 'students']))
+    })),
+    improvements: rows(memo, 'improvements').map(row => words(row, ['target', 'change', 'reason'])),
+    students: rows(memo, 'students').flatMap(row => {
+      const student = sent.get(own(row, 'sid'));
+      if (!student || !studentKinds.includes(own(row, 'kind'))) return [];
+      return [{ student, ...words(row, ['seen', 'action']), kind: row.kind }];
+    })
+  };
+  const plan = cut(hide(own(memo, 'plan')), ai.planMax);
+  if (plan) data.plan = plan;
+  return data;
+}
+
+export function buildAskData({ classRequest, question, history = [], numberOf, index, memo }) {
   if (!classRequest) return null;
   const { ai } = CONFIG;
   const names = index ? classNames(index) : classRequest.names ?? [];
@@ -295,11 +339,13 @@ export function buildAskData({ classRequest, question, history = [], numberOf, i
   // 質問の分で振り返りが減ったら、残った生徒だけで呼び名を付け直す。
   while (true) {
     const sent = new Set(context.reflections.map(r => r.student));
-    const labels = new Map();
+    const labels = new Map(), sentBySid = new Map();
     for (const [sid, label] of Object.entries(classRequest.labels.bySid)) {
       if (!sent.has(label)) continue;
+      sentBySid.set(sid, label);
       const n = numberOf?.(sid);
-      if (n != null) labels.set(String(n), label);
+      if (n == null) continue;
+      labels.set(String(n), label);
     }
     const hide = text => hideText(text, names, labels, true);
     const prompt = cut(hideText(question, names, labels).trim(), ai.questionMax);
@@ -309,6 +355,7 @@ export function buildAskData({ classRequest, question, history = [], numberOf, i
       answer: answerText(turn.answer, hide, ai.historyAnswerMax)
     }));
     const data = { context, question: prompt, history: turns };
+    if (own(memo, 'v') === ai.memoVersion) data.memo = memoData(memo, names, sentBySid, ai);
     const count = context.reflections.length;
     if (!fitBody(data, ai)) return null;
     if (count === context.reflections.length) return { data, labels: { ...classRequest.labels, sent } };
@@ -328,7 +375,7 @@ export function evidenceKeys(data) {
 }
 
 const fields = {
-  class: ['findings', 'nextLesson', 'reviewQuestions', 'improvements'],
+  class: ['summary', 'lesson', 'improvements', 'students'],
   student: ['findings', 'talk', 'tasks'],
   ask: ['answer']
 };
@@ -345,47 +392,75 @@ function readResult(kind, raw, data, config) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof kind !== 'string' || !Object.hasOwn(fields, kind)) return null;
   const { out, scanRowsFactor, scanTextFactor } = config.ai;
   const keys = evidenceKeys(data);
-  const textOf = (row, field) => {
-    const value = own(row, field);
-    return typeof value === 'string' ? cut(cut(value, out.textMax * scanTextFactor).trim(), out.textMax) : '';
-  };
+  const sent = new Set(kind === 'class' ? data?.reflections?.map(r => own(r, 'student')) : []);
+  const used = new Set();
+  function text(value) {
+    if (typeof value !== 'string') return '';
+    const part = cut(value, out.textMax * scanTextFactor);
+    return cut(part.trim(), out.textMax);
+  }
+  const textOf = (row, field) => text(own(row, field));
+  function collect(rows, max, read) {
+    const items = [];
+    if (!Array.isArray(rows)) return items;
+    const limit = Math.min(rows.length, max * scanRowsFactor);
+    for (let i = 0; i < limit && items.length < max; i++) {
+      const item = read(own(rows, i));
+      if (item) items.push(item);
+    }
+    return items;
+  }
+  function evidenceOf(row, student) {
+    return collect(own(row, 'evidence'), out.evidenceMax, key =>
+      keys.has(key) && (!student || key.startsWith('r:' + student + ':')) ? key : null);
+  }
+  function cleanStep(row) {
+    const teacher = textOf(row, 'teacher'), minutes = own(row, 'minutes');
+    if (!teacher || Array.isArray(row)) return null;
+    return { minutes: Number.isInteger(minutes) && minutes >= 0 && minutes <= out.minutesMax ? minutes : 0,
+      teacher, students: textOf(row, 'students') };
+  }
   function cleanRow(field, row) {
+    if (field === 'summary') return text(row);
     if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
-    if (field === 'reviewQuestions' || field === 'tasks') {
+    if (field === 'lesson') {
+      const title = textOf(row, 'title');
+      const steps = collect(own(row, 'steps'), out.steps, cleanStep);
+      if (!title || !steps.length) return null;
+      return { title, why: textOf(row, 'why'), prep: textOf(row, 'prep'), steps,
+        ask: textOf(row, 'ask'), check: textOf(row, 'check'), evidence: evidenceOf(row) };
+    }
+    if (field === 'improvements') {
+      const target = textOf(row, 'target'), change = textOf(row, 'change');
+      if (!target || !change) return null;
+      return { target, change, reason: textOf(row, 'reason'), evidence: evidenceOf(row) };
+    }
+    if (field === 'students') {
+      const student = own(row, 'student'), kind = own(row, 'kind');
+      if (typeof student !== 'string' || !student || !sent.has(student) || used.has(student) || !studentKinds.includes(kind)) return null;
+      const seen = textOf(row, 'seen'), action = textOf(row, 'action');
+      if (!seen && !action) return null;
+      used.add(student);
+      return { student, kind, seen, action, evidence: evidenceOf(row, student) };
+    }
+    if (field === 'tasks') {
       const question = textOf(row, 'question'), answer = textOf(row, 'answer');
       if (!question || !answer) return null;
       const key = own(row, 'conceptKey');
       return { question, answer, conceptKey: keys.has(key) && key.startsWith('c:') ? key : '' };
     }
-    const text = textOf(row, 'text');
-    if (!text) return null;
-    if (field === 'talk') return { text };
-    const refs = own(row, 'evidence');
-    const evidence = [];
-    if (Array.isArray(refs)) {
-      const limit = Math.min(refs.length, out.evidenceMax * scanRowsFactor);
-      for (let i = 0; i < limit && evidence.length < out.evidenceMax; i++) {
-        const key = own(refs, i);
-        if (keys.has(key)) evidence.push(key);
-      }
-    }
-    if (field === 'findings' || field === 'answer') {
-      const kind = own(row, 'kind') === 'fact' && evidence.length ? 'fact' : 'guess';
-      return { kind, text, evidence };
-    }
-    return { text, evidence };
+    const message = textOf(row, 'text');
+    if (!message) return null;
+    if (field === 'talk') return { text: message };
+    const evidence = evidenceOf(row);
+    return { kind: own(row, 'kind') === 'fact' && evidence.length ? 'fact' : 'guess', text: message, evidence };
   }
 
   const result = {};
   for (const field of fields[kind]) {
     const rows = own(raw, field);
     if (!Array.isArray(rows)) return null;
-    result[field] = [];
-    const limit = Math.min(rows.length, out[field] * scanRowsFactor);
-    for (let i = 0; i < limit && result[field].length < out[field]; i++) {
-      const item = cleanRow(field, own(rows, i));
-      if (item) result[field].push(item);
-    }
+    result[field] = collect(rows, out[field], row => cleanRow(field, row));
   }
   if (kind === 'student') {
     const text = textOf(own(raw, 'feedback'), 'text');
@@ -397,12 +472,13 @@ function readResult(kind, raw, data, config) {
 
 export function toStored(result, labels, numberOf) {
   if (!labels) return result;
+  const memo = Array.isArray(result?.students);
   const sent = new Set(labels.sent);
   function numberLabel(label) {
     if (!/^生徒[A-Z]{1,2}$/.test(label) || !sent.has(label)) return null;
     const sid = own(labels.byLabel, label);
     const n = sid == null ? null : numberOf?.(sid);
-    return n == null ? null : n + '番';
+    return n != null && /^\d{1,3}$/.test(n) ? n + '番' : null;
   }
   function storedKey(key) {
     if (!key.startsWith('r:')) return key;
@@ -410,15 +486,28 @@ export function toStored(result, labels, numberOf) {
     const label = match && numberLabel(match[1]);
     return label ? 'r:' + label + ':' + match[2] : null;
   }
-  function replace(value, field) {
+  const labelPattern = /生徒[A-Za-zＡ-Ｚａ-ｚ][A-Za-z0-9Ａ-Ｚａ-ｚ０-９]*/g;
+  function replace(value, field, self) {
     if (typeof value === 'string') {
-      return value.replace(/生徒[A-Za-zＡ-Ｚａ-ｚ][A-Za-z0-9Ａ-Ｚａ-ｚ０-９]*/g, (label, offset) => {
+      if (memo) {
+        const text = value.replace(labelPattern, label => label === self ? 'この生徒' : 'ある生徒')
+          .replace(/(ある生徒|この生徒)(?=[A-Za-zＡ-Ｚａ-ｚ])/g, '$1 ');
+        return cut(text, CONFIG.ai.out.textMax);
+      }
+      return value.replace(labelPattern, (label, offset) => {
         const number = numberLabel(label);
         if (!number) return 'ある生徒';
         return /[0-9０-９]/.test(value.charAt(offset - 1)) ? ' ' + number : number;
       });
     }
-    if (field === 'evidence') return value.map(storedKey).filter(Boolean);
+    if (field === 'evidence' && Array.isArray(value)) return value.map(storedKey).filter(Boolean);
+    if (field === 'students' && Array.isArray(value)) {
+      return value.filter(row => numberLabel(row.student)).map(row => ({
+        ...row, student: numberLabel(row.student), sid: labels.byLabel[row.student],
+        seen: replace(row.seen, 'seen', row.student), action: replace(row.action, 'action', row.student),
+        evidence: replace(row.evidence, 'evidence')
+      }));
+    }
     if (Array.isArray(value)) return value.map(item => replace(item));
     if (value && typeof value === 'object') {
       const row = Object.fromEntries(Object.entries(value).map(([key, v]) => [key, replace(v, key)]));
@@ -428,6 +517,13 @@ export function toStored(result, labels, numberOf) {
     return value;
   }
   const stored = replace(result);
+  if (memo) {
+    stored.roster = {};
+    for (const label of sent) {
+      const number = numberLabel(label);
+      if (number) stored.roster[number.slice(0, -1)] = labels.byLabel[label];
+    }
+  }
   // 文字列だけを渡すのは保存用の質問。変換で長くなった呼び名は丸ごと外す。
   if (typeof stored !== 'string' || stored.length <= CONFIG.ai.questionMax) return stored;
   const max = CONFIG.ai.questionMax;

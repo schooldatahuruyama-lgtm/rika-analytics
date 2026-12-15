@@ -9,10 +9,11 @@ export function clearSession(store) {
   pages.delete(store);
 }
 
+const invalidResult = '保存した結果を出せませんでした。作り直してください。';
 const readError = '保存した結果を読めませんでした。';
 const saveError = '保存できませんでした（規則の追加がまだかもしれません。docs/setup/rules.md）';
-const buttons = { class: '復習問題と振り返りのまとめを作る', student: 'この生徒の課題と振り返りのまとめを作る', ask: '送る内容を見る' };
-const headings = { class: '復習問題と振り返りのまとめ', student: 'AI の案', ask: '質問する' };
+const buttons = { class: '準備メモを作る', student: 'この生徒の課題と振り返りのまとめを作る', ask: '送る内容を見る' };
+const headings = { class: '次の授業の準備メモ', student: 'AI の案', ask: 'この案について質問する' };
 
 // ストアの state は切り替え時に書き換わるので、依頼先と名簿を先に取り出す。
 function box(ctx, kind, sid) {
@@ -22,7 +23,7 @@ function box(ctx, kind, sid) {
   const ask = kind === 'ask';
   const title = el('h2', {}, headings[kind]);
   const panel = el('section', { class: 'ai-box' }, title,
-    ask && el('p', {}, '例: 屈折でつまずいている生徒に、次の 10 分で何をすればいい？'),
+    ask && el('p', {}, '例: これを 5 分に縮めて／実験なしでやるには？／3番にはどう声をかける？'),
     el('p', {}, 'これは AI の案です。まちがいがあることがあります。元の記録も確かめてください。'),
     source?.demo && el('p', { class: 'demo' }, '練習モードの見本です。外へは送っていません。'));
   const start = el('button', { 'data-focus-key': 'ai:' + kind, onClick: send }, buttons[kind]);
@@ -33,21 +34,30 @@ function box(ctx, kind, sid) {
   }
 
   const uid = source.uid?.();
-  const key = JSON.stringify([kind, classId, unitId, sid]);
+  const boxKey = name => JSON.stringify([name, classId, unitId, sid]);
+  const key = boxKey(kind);
   if (!pages.has(store) || pages.get(store).uid !== uid) pages.set(store, { uid, boxes: new Map() });
   const session = pages.get(store);
   const current = () => pages.get(store) === session && source.uid?.() === uid;
   const { boxes } = session;
-  const page = boxes.get(key) ?? { loadState: 'idle', question: '', history: [] };
+  const page = boxes.get(key) ?? { loadState: 'idle', plan: '', question: '', history: [] };
   boxes.set(key, page);
   const shown = () => current() && page.panel?.isConnected;
   const numberOf = student => analysis.students.find(s => s.sid === student)?.number;
   const build = () => sid ? buildStudentData({ analysis, classData, index, sid })
-    : buildClassData({ analysis, classData, index });
+    : buildClassData({ analysis, classData, index, plan: kind === 'class' ? page.plan : undefined });
   const available = !!build();
   const status = el('div', { role: 'status' });
   const alert = el('div', { class: 'notices', role: 'alert' });
   const output = el('div');
+  const planLabel = '次の授業の予定（書かなくてもよい）';
+  const plan = kind === 'class' && el('textarea', {
+    maxlength: CONFIG.ai.planMax, 'aria-label': planLabel, 'data-focus-key': 'ai:plan',
+    onInput: () => { page.plan = plan.value; }
+  });
+  if (plan) panel.append(el('label', {}, planLabel, plan),
+    el('p', {}, el('small', {}, '例: 次は全反射に進む。最初の 10 分で屈折を確かめたい。実験はできない。',
+      el('br'), '生徒の名前を書かないでください。')));
   const question = ask && el('textarea', {
     maxlength: CONFIG.ai.questionMax, 'aria-label': '質問', 'data-focus-key': 'ai:question',
     onInput: () => { page.question = question.value; controls(); }
@@ -63,6 +73,10 @@ function box(ctx, kind, sid) {
     else retry.replaceChildren();
     start.disabled = failed || !available || !!page.busy || (ask && !page.question.trim());
     start.textContent = page.stored ? '作り直す' : buttons[kind];
+    if (plan) {
+      plan.disabled = !!page.busy;
+      if (plan.value !== page.plan) plan.value = page.plan;
+    }
     if (ask) {
       question.disabled = !!page.busy && page.busy !== 'load';
       if (question.value !== page.question) question.value = page.question;
@@ -76,7 +90,7 @@ function box(ctx, kind, sid) {
     try {
       return renderResult(kind, stored, { students: analysis.students, sid });
     } catch {
-      return el('p', { role: 'alert' }, '保存した結果を出せませんでした。作り直してください。');
+      return el('p', { role: 'alert' }, invalidResult);
     }
   }
 
@@ -118,14 +132,26 @@ function box(ctx, kind, sid) {
     page.update = null;
   }
 
+  // 保存に失敗して画面にだけ残した案は、次の質問に添えない。
+  function rememberMemo() {
+    const result = page.stored?.result;
+    if (kind === 'class') page.memo = result?.v === CONFIG.ai.memoVersion ? result : undefined;
+  }
+
   function replaceResult(stored) {
     page.stored = stored;
+    rememberMemo();
     page.unsaved = false;
     page.loadState = stored ? 'found' : 'empty';
   }
 
-  async function load() {
+  function load() {
     if (page.busy || !current()) return;
+    page.loading = readSaved();
+    return page.loading;
+  }
+
+  async function readSaved() {
     page.loadState = 'loading';
     page.error = '';
     begin('load');
@@ -133,7 +159,7 @@ function box(ctx, kind, sid) {
       if (ask) {
         page.history = await source.loadChat(classId, unitId);
         page.loadState = page.history.length ? 'found' : 'empty';
-      } else replaceResult(await source.loadAi(kind, id, unitId));
+      } else replaceResult(await source.loadAi(kind, id, unitId, () => { page.error = invalidResult; }));
     } catch {
       page.loadState = 'failed';
       page.error = ask ? '保存した質問を読めませんでした。' : readError;
@@ -160,8 +186,15 @@ function box(ctx, kind, sid) {
         page.busy = 'confirm';
         page.update();
       }
-      const base = build();
-      const request = ask ? buildAskData({ classRequest: base, question: page.question, history: page.history, numberOf }) : base;
+      let request;
+      if (ask) {
+        const group = boxes.get(boxKey('class'));
+        if (group.loadState === 'loading') await group.loading;
+        if (!shown()) return;
+        request = buildAskData({
+          classRequest: build(), question: page.question, history: page.history, numberOf, memo: group.memo
+        });
+      } else request = build();
       if (!request) {
         page.error = 'データが足りません';
         return;
@@ -201,7 +234,11 @@ function box(ctx, kind, sid) {
           throw error;
         }
       } else {
-        replaceResult({ createdAt: at, result: answer, model });
+        if (kind === 'class') Object.assign(answer, {
+          v: CONFIG.ai.memoVersion, plan: data.plan ?? '', people: request.info.students, truncated: data.truncated
+        });
+        page.stored = { createdAt: at, result: answer, model };
+        page.loadState = 'found';
         page.unsaved = true;
         page.busy = 'load';
         page.update();
@@ -215,6 +252,7 @@ function box(ctx, kind, sid) {
         page.update();
         await source.saveAi(kind, id, unitId, page.stored);
         page.unsaved = false;
+        rememberMemo();
       }
     } catch (error) {
       if (page.busy === 'load') {
@@ -243,5 +281,5 @@ export function render(root, ctx) {
   const { index, classId, analysis } = ctx.state;
   root.replaceChildren(el('div', { class: 'dashboard' },
     el('h2', {}, 'AI の案（', index.classes[classId].name, '・', analysis.unit.title, '）'),
-    box(ctx, 'ask'), box(ctx, 'class')));
+    box(ctx, 'class'), box(ctx, 'ask')));
 }

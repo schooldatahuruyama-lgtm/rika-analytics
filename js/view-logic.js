@@ -66,3 +66,35 @@ export function backLabel(hash, students) {
   if (name === 'concept') return conceptByKey(params.unitId + '/' + params.conceptId)?.title ?? '前の画面';
   return { home: 'ホーム', growth: '成長と定着', map: '学習内容マップ', ai: 'AI の案' }[name];
 }
+
+// 画面とコピーで合計時間や空欄の扱いをそろえる。
+export function lessonLines(row) {
+  const total = row.steps.reduce((sum, step) => sum + step.minutes, 0);
+  return {
+    title: row.title + (total ? `（計 ${total} 分）` : ''),
+    before: [row.why && 'なぜ: ' + row.why, row.prep && '準備: ' + row.prep].filter(Boolean),
+    steps: row.steps.map(step => step.teacher + (step.students ? '\n生徒: ' + step.students : '')
+      + (step.minutes ? `（${step.minutes} 分）` : '')),
+    ask: row.ask && `問いかけ: 「${row.ask}」`,
+    check: row.check && '見届けること: ' + row.check
+  };
+}
+
+export function axisText(result) {
+  const lines = [`クラスのようす（振り返り ${result.people} 人分から）`];
+  if (result.truncated) lines.push('（一部の振り返りを使っています）');
+  lines.push(...result.summary);
+  for (const row of result.lesson) {
+    const { title, before, steps, ask, check } = lessonLines(row);
+    lines.push('', title, ...before, '進め方', ...steps.map((step, i) => `${i + 1}. ${step}`));
+    if (ask) lines.push(ask);
+    if (check) lines.push(check);
+  }
+  if (result.improvements.length) lines.push('', '教材・教え方の改善');
+  for (const row of result.improvements) {
+    lines.push(row.target + ': ' + row.change);
+    if (row.reason) lines.push('なぜ: ' + row.reason);
+  }
+  // 文に根拠の鍵がまぎれていても、コピーには入れない（鍵には出席番号が入ることがある）。
+  return lines.join('\n').replace(/(?<![A-Za-z])(?:r:[^:\s]+:\d+|[cpw]:[\w./-]+)/g, ' ');
+}
