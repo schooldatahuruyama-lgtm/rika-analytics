@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 import { UNITS, unitById, keyOfConceptId } from './map-data.js';
 import { toOpps } from './log-logic.js';
+import { unitLessons, resolveLesson } from './lesson-logic.js';
 
 export function gradeOfClassName(name) {
   const digit = String(name).normalize('NFKC').match(/\d/)?.[0];
@@ -33,14 +34,14 @@ function initialUnit(index, classId, classData, config) {
 function emptyState() {
   return {
     status: 'loading', error: null, index: null, years: [], year: null, classId: null,
-    unitId: null, classData: null, analysis: null, loadedAt: null, refreshing: false, notices: []
+    unitId: null, lessonId: null, lessons: [], classData: null, analysis: null, loadedAt: null, refreshing: false, notices: []
   };
 }
 
 export function createStore({ source, analyze, config = CONFIG, now, setInterval, clearInterval }) {
   const state = emptyState();
   const listeners = new Set();
-  let timer, active, pending, pendingUnit, uid, localNotice;
+  let timer, active, pending, pendingUnit, pendingLesson, uid, localNotice;
   const clearFailure = 'この端末に取り置いた記録を消せませんでした。ブラウザの設定から、このサイトのデータを消してください。';
   const skipped = { indexOk: false, classOk: false };
 
@@ -63,12 +64,27 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
 
   function selectUnit(unitId) {
     if (!state.classData || !unitById(unitId)) return;
+    pendingLesson = undefined;
     if (active) {
       pendingUnit = unitId;
       return;
     }
-    const { index, classData } = state;
-    update({ unitId, analysis: analyze({ index, classData, unitId, now: now(), config }) });
+    update(analyzed(state.index, state.classData, unitId));
+  }
+
+  function analyzed(index, classData, unitId, wanted, time = now()) {
+    const lessons = unitLessons(classData, index, unitId);
+    const lessonId = resolveLesson(lessons, wanted);
+    return { unitId, lessonId, lessons, analysis: analyze({ index, classData, unitId, lessonId, now: time, config }) };
+  }
+
+  function selectLesson(lessonId) {
+    if (!state.classData || (lessonId !== null && !state.lessons.some(l => l.id === lessonId))) return;
+    if (active) {
+      pendingLesson = { classId: state.classId, unitId: state.unitId, lessonId };
+      return;
+    }
+    update(analyzed(state.index, state.classData, state.unitId, lessonId));
   }
 
   async function eraseLocal() {
@@ -123,10 +139,12 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
       if (!pending) {
         const unitId = pendingUnit ?? (classId === state.classId ? state.unitId : initialUnit(index, classId, classData, config));
         const time = now();
-        const analysis = analyze({ index, classData, unitId, now: time, config });
+        const same = classId === state.classId && unitId === state.unitId;
+        const wanted = pendingLesson?.classId === classId && pendingLesson?.unitId === unitId
+          ? pendingLesson.lessonId : same ? state.lessonId : undefined;
         classOk = true;
         changes = {
-          status: 'ready', index, years, year, classId, unitId, classData, analysis,
+          status: 'ready', index, years, year, classId, classData, ...analyzed(index, classData, unitId, wanted, time),
           loadedAt: classData.loadedAt ?? time, notices: [], error: null
         };
       }
@@ -145,10 +163,9 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
         changes = { ...emptyState(), status: 'error', error: 'クラスがありません' };
       } else if (ready) {
         changes = { notices: ['読みこめなかったため、前の結果を出しています。'] };
-        if (!pending && pendingUnit && ['offline', 'server'].includes(kind)) {
+        if (!pending && (pendingUnit || pendingLesson) && ['offline', 'server'].includes(kind)) {
           try {
-            changes.analysis = analyze({ index: state.index, classData: state.classData, unitId: pendingUnit, now: now(), config });
-            changes.unitId = pendingUnit;
+            Object.assign(changes, analyzed(state.index, state.classData, pendingUnit ?? state.unitId, pendingLesson?.lessonId));
           } catch {
             // 再分析もできなければ、前の単元と分析をそのまま出す
           }
@@ -165,6 +182,7 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
           pending = null;
         } else {
           pending = pendingUnit = null;
+          pendingLesson = undefined;
           if (reading.notice) {
             changes = { ...changes, notices: [...(changes?.notices ?? []), reading.notice] };
           }
@@ -185,6 +203,7 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
     uid = current;
     if (changed) {
       active = pending = pendingUnit = null;
+      pendingLesson = undefined;
       update(emptyState());
     }
     return load(state.year, state.classId, true, state.index, { changed, saveLocal: true });
@@ -202,7 +221,7 @@ export function createStore({ source, analyze, config = CONFIG, now, setInterval
   }
 
   return {
-    state, subscribe, start, stop, refresh, clearLocal, selectUnit,
+    state, subscribe, start, stop, refresh, clearLocal, selectUnit, selectLesson,
     selectYear: year => load(Number(year), null, false),
     selectClass: id => load(state.year, id, false)
   };

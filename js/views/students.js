@@ -1,6 +1,7 @@
 import { el } from '../lib/dom.js';
 import { routeHash } from '../router.js';
 import { rikaStatus } from '../view-logic.js';
+import { lessonLabel } from '../lesson-logic.js';
 
 export function snapshot(root) {
   return { query: root.querySelector('#student-search')?.value ?? '', filter: root.querySelector('#student-filter')?.value ?? 'all' };
@@ -15,7 +16,8 @@ export function render(root, ctx) {
     'data-focus-key': 'students:search', onInput: update });
   search.value = saved.query;
   const filter = el('select', { id: 'student-filter', 'data-focus-key': 'students:filter', onChange: update },
-    [['all', 'すべての生徒'], ['support', '要支援の候補'], ['unmeasured', '未測定が多い生徒']]
+    [['all', 'すべての生徒'], ['support', '要支援の候補'], ['unmeasured', '未測定が多い生徒'],
+      ['question', '疑問の記入あり'], ...(a.lesson ? [['missing', 'この授業の記録なし']] : [])]
       .map(([value, title]) => el('option', { value }, title)));
   filter.value = saved.filter;
   const count = el('p', { class: 'list-count', role: 'status' });
@@ -24,7 +26,9 @@ export function render(root, ctx) {
     const query = search.value.normalize('NFKC').replace(/番|\s/g, '');
     const rows = a.students.filter(s => (!query || String(s.number).includes(query))
       && (filter.value !== 'support' || support.has(s.sid))
-      && (filter.value !== 'unmeasured' || unmeasured.has(s.sid)));
+      && (filter.value !== 'unmeasured' || unmeasured.has(s.sid))
+      && (filter.value !== 'question' || a.selfEval[s.sid]?.lessons.some(l => l.question?.trim()))
+      && (filter.value !== 'missing' || !a.selfEval[s.sid]?.lessons.length));
     count.textContent = `${a.students.length} 人中 ${rows.length} 人を表示`;
     list.replaceChildren(...rows.map(s => {
       const self = a.selfEval[s.sid];
@@ -41,12 +45,13 @@ export function render(root, ctx) {
         el('p', { class: 'student-excerpt' }, last
           ? `${last.date}　${last.question || last.learned || last.memo || '文章の記入なし'}` : '振り返りの記録はまだありません'),
         el('small', {}, '単元の点：', score == null ? '未測定' : score + ' 点',
-          '　最新の自己評価：', last?.level ?? '記録なし',
+          a.lesson ? '　この授業の自己評価：' : '　最新の自己評価：', last?.level ?? '記録なし',
           status === 'unused' ? '　理科クエスト未利用' : status === 'unread' ? '　記録の読みこみ失敗' : ''));
     }));
     if (!rows.length) list.append(el('p', { class: 'empty-state' }, '条件に合う生徒はいません。出席番号や絞り込みを変えてください。'));
   }
   root.replaceChildren(el('section', {}, el('h2', {}, '生徒の振り返りと学習状況'),
+    el('p', { class: 'scope-label' }, '振り返りの対象：', lessonLabel(a.lesson)),
     el('p', { class: 'panel-description' }, '未測定はデータ不足です。未理解という判定ではありません。'),
     el('div', { class: 'student-filters' }, el('label', {}, '出席番号', search), el('label', {}, '表示する生徒', filter)), count, list));
   update();

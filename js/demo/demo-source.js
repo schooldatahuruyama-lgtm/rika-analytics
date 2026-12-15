@@ -16,9 +16,10 @@ function memory() {
   }
 
   return {
-    get(path) {
+    get(path, { shallow } = {}) {
       const { node, key } = parent(path);
-      return node[key];
+      const value = node[key];
+      return shallow && value ? Object.fromEntries(Object.keys(value).map(id => [id, true])) : value;
     },
     put(path, value) {
       const { node, key } = parent(path);

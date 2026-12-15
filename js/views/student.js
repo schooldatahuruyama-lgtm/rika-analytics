@@ -7,6 +7,7 @@ import { evidenceLines, formatDate, gapLabel, groupTrace, rikaStatus, studentTim
 import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
 import { lineChart, stageCell } from '../lib/charts.js';
+import { lessonLabel } from '../lesson-logic.js';
 
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const phases = { main: 'ふつう', retry: 'やり直し', check: '確認', review: '復習' };
@@ -32,10 +33,11 @@ function heading({ state, back }, st, pos, sections) {
   return el('section', {},
     el('div', { class: 'items' }, backLink(back), link(a.students[pos - 1], 'prev', '前の生徒'), link(a.students[pos + 1], 'next', '次の生徒')),
     el('h2', {}, state.index.classes[state.classId].name, '　', st.label, '　', el('small', {}, st.sid)),
+    el('p', { class: 'scope-label' }, '振り返りの対象：', lessonLabel(a.lesson)),
     status === 'unread' && el('p', {}, '生徒の情報を読みこめませんでした'),
     status === 'unused' && el('p', {}, '理科クエストを使っていません'),
     el('strong', {}, a.unit.title, '　単元の点 ', points(score), score != null && '（解答から計算）',
-      '　自己評価の平均 ', points(self.avg)),
+      a.lesson ? '　この授業の自己評価（100点換算） ' : '　自己評価の平均 ', points(self.avg)),
     self.gap && el('p', {}, gapLabel(self.gap)),
     el('div', { class: 'items jump' }, sections.map(([label, section]) => jump(label, section))));
 }
