@@ -3,6 +3,7 @@ import { evidenceLines, rikaStatus } from '../view-logic.js';
 import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
 import { stackedBar, stageCell } from '../lib/charts.js';
+import { dashboardBoxes } from './ai.js';
 
 function studentLink(st, area, extra = '') {
   return el('a', { 'data-focus-key': area + ':student:' + st.sid, href: routeHash('student', { sid: st.sid }) }, st.label, extra);
@@ -66,16 +67,21 @@ function records(a, classData) {
     el('summary', { 'data-focus-key': 'records' }, `記録と設定の確認（${rows.length} 件）`), rows));
 }
 
-function overview(o) {
+function overview(a) {
+  const o = a.overview;
   const pct = n => n == null ? '—' : n + '%';
-  const metric = (name, value) => el('div', {}, el('dt', {}, name), el('dd', {}, value));
-  return el('section', { class: 'overview' }, el('h2', {}, '単元の集計'),
-    el('dl', {}, metric('平均正答率', pct(o.rate)), metric('1 回目の正答率', pct(o.firstTryRate)),
-      metric('測定ずみ', `${o.measured}/${o.total} 人`)));
+  const metric = (name, value, note, symbol, tone = '') => el('section', { class: 'metric ' + tone },
+    el('div', {}, el('h2', {}, name), el('div', { class: 'metric-value' }, value), el('p', {}, note)),
+    el('span', { class: 'metric-mark', 'aria-hidden': 'true' }, symbol));
+  return el('div', { class: 'metrics' },
+    metric('平均正答率', pct(o.rate), '1 回目の正答率 ' + pct(o.firstTryRate), '↗'),
+    metric('要支援候補', a.support.length + ' 人', '理由を「今、確かめること」で確認', '!', 'metric-attention'),
+    metric('測定ずみの生徒', `${o.measured} / ${o.total} 人`, '単元の点を出せる人数', '▦', 'metric-measured'));
 }
 
 function distribution(a) {
-  return el('section', {}, el('h2', {}, '理解度の分布'),
+  return el('section', { class: 'understanding-panel' }, el('h2', {}, '学習内容別の理解度'),
+    el('p', { class: 'panel-description' }, '解答記録から見た、学習項目ごとの段階と人数'),
     el('div', { class: 'legend' }, STAGES.map(s => el('span', {}, stageCell({ stage: s.id }), s.label))),
     a.concepts.map(c => {
       const counts = a.distribution[c.key];
@@ -114,10 +120,17 @@ function heatmap(a, dialog) {
       focusKey: cellKey(st.sid, c.key), title: st.label + '　' + c.title,
       onClick: () => showEvidence(dialog, a, st.sid, c.key)
     })))));
-  return el('section', {}, el('h2', {}, '生徒 × 学習項目'),
-    el('p', {}, 'ますを押すと判定の根拠が出ます。灰色のしま（・）は未測定です。'),
+  return el('section', { class: 'heatmap-panel' },
+    el('div', { class: 'panel-heading' }, el('h2', {}, '生徒 × 学習項目'),
+      el('a', { href: routeHash('students'), 'data-focus-key': 'home:students' }, '生徒一覧 →')),
+    el('p', { class: 'panel-description' }, 'ますを押すと判定の根拠が出ます。灰色のしま（・）は未測定です。'),
     el('div', { class: 'heatmap' }, el('table', { 'aria-label': '生徒 × 学習項目' },
       el('thead', {}, header), el('tbody', {}, rows))));
+}
+
+export function snapshot(root) {
+  const table = root.querySelector('.heatmap');
+  return { heatLeft: table?.scrollLeft ?? 0, heatTop: table?.scrollTop ?? 0 };
 }
 
 export function render(root, ctx) {
@@ -144,12 +157,14 @@ export function render(root, ctx) {
     } }, el('div'), el('button', { 'data-focus-key': 'dialog-close', onClick: () => dialog.close() }, '閉じる'));
     root.replaceChildren(el('div', { class: 'dashboard' }), dialog);
   }
-  const left = root.querySelector('.heatmap')?.scrollLeft ?? 0;
+  const position = ctx.restore ?? snapshot(root);
   const dashboard = root.querySelector('.dashboard');
-  dashboard.replaceChildren(top,
+  dashboard.replaceChildren(overview(a),
     ...(a.overview.rate === null ? [el('p', {}, 'この単元には、まだ解答のデータがありません。')] : []),
-    el('div', { class: 'summary' }, overview(a.overview), distribution(a)), heatmap(a, dialog));
-  root.querySelector('.heatmap').scrollLeft = left;
+    el('div', { class: 'dashboard-middle' }, distribution(a), heatmap(a, dialog)),
+    ...(ctx.source ? [dashboardBoxes(ctx)] : []), top);
+  root.querySelector('.heatmap').scrollLeft = position.heatLeft;
+  root.querySelector('.heatmap').scrollTop = position.heatTop;
   if (checks) dashboard.append(checks);
   if (dialog.open) showEvidence(dialog, a, dialog.dataset.sid, dialog.dataset.key);
 }

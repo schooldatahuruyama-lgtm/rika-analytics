@@ -20,6 +20,7 @@ function box(ctx, kind, sid) {
   const { source, store, state } = ctx;
   const { analysis, classId, unitId, classData, index } = state;
   const id = sid ?? classId;
+  const locationKey = ctx.route?.name ?? 'ai';
   const ask = kind === 'ask';
   const title = el('h2', {}, headings[kind]);
   const panel = el('section', { class: 'ai-box' }, title,
@@ -42,7 +43,7 @@ function box(ctx, kind, sid) {
   const { boxes } = session;
   const page = boxes.get(key) ?? { loadState: 'idle', plan: '', question: '', history: [] };
   boxes.set(key, page);
-  const shown = () => current() && page.panel?.isConnected;
+  const shown = () => current() && page.panel?.isConnected && page.locationKey === locationKey;
   const numberOf = student => analysis.students.find(s => s.sid === student)?.number;
   const build = () => sid ? buildStudentData({ analysis, classData, index, sid })
     : buildClassData({ analysis, classData, index, plan: kind === 'class' ? page.plan : undefined });
@@ -120,13 +121,14 @@ function box(ctx, kind, sid) {
     if (action !== 'load') page.focus = document.activeElement?.dataset.focusKey;
     page.busy = action;
     page.panel = panel;
+    page.locationKey = locationKey;
     page.update = update;
     update();
   }
   function end() {
     const closed = page.busy === 'confirm';
     page.busy = null;
-    if (shown()) page.update(page.focus, closed);
+    if (current() && page.panel?.isConnected) page.update(page.focus, closed);
     page.panel = null;
     page.focus = null;
     page.update = null;
@@ -266,6 +268,7 @@ function box(ctx, kind, sid) {
 
   if (page.busy) {
     page.panel = panel;
+    page.locationKey = locationKey;
     page.update = update;
   }
   if (page.loadState === 'idle') load();
@@ -277,9 +280,13 @@ export function studentBox(ctx, sid) {
   return box(ctx, 'student', sid);
 }
 
+export function dashboardBoxes(ctx) {
+  return el('div', { class: 'dashboard-ai' }, box(ctx, 'class'), box(ctx, 'ask'));
+}
+
 export function render(root, ctx) {
   const { index, classId, analysis } = ctx.state;
   root.replaceChildren(el('div', { class: 'dashboard' },
     el('h2', {}, 'AI の案（', index.classes[classId].name, '・', analysis.unit.title, '）'),
-    box(ctx, 'class'), box(ctx, 'ask')));
+    dashboardBoxes(ctx)));
 }

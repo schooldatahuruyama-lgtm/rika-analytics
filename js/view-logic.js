@@ -64,7 +64,7 @@ export function backLabel(hash, students) {
     return student ? student.label + 'の学習状況' : '前の画面';
   }
   if (name === 'concept') return conceptByKey(params.unitId + '/' + params.conceptId)?.title ?? '前の画面';
-  return { home: 'ホーム', growth: '成長と定着', map: '学習内容マップ', ai: 'AI の案' }[name];
+  return { home: 'ホーム', students: '生徒別分析', growth: '成長と定着', map: '学習内容マップ', ai: 'AI の案' }[name];
 }
 
 // 画面とコピーで合計時間や空欄の扱いをそろえる。
