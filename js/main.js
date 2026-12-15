@@ -62,10 +62,10 @@ function draw() {
   const state = store.state;
   const hash = location.hash || routeHash('home');
   const route = parseRoute(hash);
-  const { status, analysis, year, classId, unitId } = state;
+  const { status, analysis, year, classId, unitId, lessonId } = state;
   if (status !== 'ready') ai.clearSession(store);
   const sameGroup = previous && previous.status === status && previous.year === year
-    && previous.classId === classId && previous.unitId === unitId;
+    && previous.classId === classId && previous.unitId === unitId && previous.lessonId === lessonId;
   const sameHash = previous?.hash === hash;
   const samePage = sameHash && sameGroup && navHash !== hash;
   const mapUnit = route.name === 'map' ? route.params.unitId : undefined;
@@ -93,7 +93,7 @@ function draw() {
   if (!samePage) clear(main);
   if (status === 'ready') views[route.name].render(main, ctx);
   else login.render(main, ctx);
-  previous = { hash, name: route.name, status, year, classId, unitId, mapUnit, analysis };
+  previous = { hash, name: route.name, status, year, classId, unitId, lessonId, mapUnit, analysis };
   for (const node of root.querySelectorAll('details')) {
     if (openKeys?.has(node.getAttribute('data-open-key'))) node.open = true;
   }

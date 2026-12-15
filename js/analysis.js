@@ -6,6 +6,7 @@ import { LINKS } from './map-links.js';
 import { mergeLinks, traceBack, rikaUnitOfLesson } from './map-logic.js';
 import { toOpps } from './log-logic.js';
 import { problemDifficulty, scoreConcept, scoreUnit, stageCounts } from './score-logic.js';
+import { unitLessons } from './lesson-logic.js';
 
 const DAY = 86400000;
 const label = n => `${n}番`;
@@ -105,22 +106,20 @@ export function conceptSummary(analysis, key) {
 }
 
 // 自己評価（その単元に結ばれた授業の level）
-function buildSelfEval(classData, index, unit, students, unitScores, config) {
+function buildSelfEval(classData, unit, students, unitScores, config, lessons) {
   if (!unit) return {};
-  const unitId = unit.id;
   const { min, max } = config.selfEval;
   const validLevel = v => typeof v === 'number' && v >= min && v <= max;
-  const lessons = Object.entries(classData.lessons ?? {})
-    .filter(([, l]) => rikaUnitOfLesson(l, index.units, index.cloudMap?.unitOf) === unitId)
-    .sort((a, b) => (a[1].date < b[1].date ? -1 : a[1].date > b[1].date ? 1 : 0));
   const gapPoints = config.insight.gapPoints;
   const out = studentTable(students);
   for (const st of students) {
     const items = [];
-    for (const [lessonId, l] of lessons) {
+    for (const l of lessons) {
+      const lessonId = l.id;
       const r = own(own(classData.records, lessonId), st.sid);
       if (!r) continue;
-      items.push({ lessonId, date: l.date, title: l.title, level: validLevel(r.level) ? r.level : undefined, learned: r.learned, question: r.question, memo: r.memo });
+      items.push({ lessonId, date: l.date, title: l.title, level: validLevel(r.level) ? r.level : undefined,
+        ...Object.fromEntries(['learned', 'question', 'memo'].map(key => [key, typeof r[key] === 'string' ? r[key] : undefined])) });
     }
     const levels = items.map(i => i.level).filter(validLevel);
     const avg = levels.length ? Math.round((mean(levels) - min) / (max - min) * 100) : null;
@@ -136,7 +135,7 @@ function buildSelfEval(classData, index, unit, students, unitScores, config) {
 }
 
 // 手助けが要りそうな理由（無ければ空）
-function supportReasons({ st, rs, unitScores, selfEval, grouped, keys, beforeDifficulty, beforeAt, config }) {
+function supportReasons({ st, rs, unitScores, selfEval, history, lessonId, grouped, keys, beforeDifficulty, beforeAt, config }) {
   const ins = config.insight;
   const reasons = [];
   const none = rs.filter(r => r.stage === 'none').length;
@@ -146,25 +145,28 @@ function supportReasons({ st, rs, unitScores, selfEval, grouped, keys, beforeDif
   if (before !== null && cur !== null && before - cur >= ins.dropPoints) {
     reasons.push(`この ${Math.round(ins.dropDays / 7)} 週間で点が ${before - cur} 下がりました`);
   }
-  const recent = selfEval[st.sid].lessons.filter(l => l.level !== undefined).slice(-ins.lowSelfEvalRun).reverse();
-  if (recent.length === ins.lowSelfEvalRun && recent.every(l => l.level <= ins.lowSelfEvalLevel)) {
+  const current = selfEval[st.sid]?.lessons.at(-1)?.level;
+  const recent = (history[st.sid]?.lessons ?? []).filter(l => l.level !== undefined).slice(-ins.lowSelfEvalRun);
+  const low = current !== undefined && current <= ins.lowSelfEvalLevel;
+  if ((!lessonId || low) && recent.length === ins.lowSelfEvalRun && recent.every(l => l.level <= ins.lowSelfEvalLevel)) {
     reasons.push(`自己評価が ${ins.lowSelfEvalRun} 回続けて低くなっています`);
+  } else if (lessonId && low) {
+    reasons.push(`この授業の自己評価が ${current} です（${ins.lowSelfEvalLevel} 以下）`);
   }
   return reasons;
 }
 
 // 手助けが要りそうな生徒と、未測定が多い生徒（support に入る生徒は unmeasuredMany に入れない）
-function buildInsights({ students, concepts, cells, unitScores, selfEval, grouped, keys, beforeDifficulty, beforeAt, config }) {
+function buildInsights({ students, concepts, cells, unitScores, selfEval, history, lessonId, grouped, keys, beforeDifficulty, beforeAt, config }) {
   const ins = config.insight;
   const support = [];
   const unmeasuredMany = [];
-  if (!concepts.length) return { support, unmeasuredMany };
   for (const st of students) {
     const rs = Object.values(cells[st.sid]);
     const unm = rs.filter(isUnmeasured).length;
-    const reasons = st.usesRika ? supportReasons({ st, rs, unitScores, selfEval, grouped, keys, beforeDifficulty, beforeAt, config }) : [];
+    const reasons = supportReasons({ st, rs, unitScores, selfEval, history, lessonId, grouped, keys, beforeDifficulty, beforeAt, config });
     if (reasons.length) support.push({ sid: st.sid, label: st.label, reasons });
-    else if (!st.usesRika || unm / rs.length >= ins.manyUnmeasuredRatio) {
+    else if (concepts.length && (!st.usesRika || unm / rs.length >= ins.manyUnmeasuredRatio)) {
       unmeasuredMany.push({ sid: st.sid, label: st.label, measured: rs.length - unm, total: rs.length });
     }
   }
@@ -226,7 +228,7 @@ function buildWeeks({ students, concepts, bySid, grouped, keys, difficulty, now,
 
 // 割合・点はすべて 0〜100 の整数（%）。rate・firstTryRate・understoodRate・problems[].rate・avg も同じ。
 // 日時は ms。unit が null（知らない単元）のときは項目・集計・selfEval が空になる。
-export function analyze({ classData, index: indexIn, unitId, now, config = CONFIG }) {
+export function analyze({ classData, index: indexIn, unitId, lessonId = null, now, config = CONFIG }) {
   const index = indexIn ?? {};
   const unitRaw = unitById(unitId);
   const unit = unitRaw ? { id: unitRaw.id, title: unitRaw.title, grade: unitRaw.grade, field: unitRaw.field, hasContent: unitRaw.hasContent } : null;
@@ -248,7 +250,12 @@ export function analyze({ classData, index: indexIn, unitId, now, config = CONFI
     for (const k of Object.keys(grouped[st.sid])) if (k.startsWith('unknown/')) unknown.add(k);
   }
 
-  const selfEval = buildSelfEval(classData, index, unit, students, unitScores, config);
+  const availableLessons = unitLessons(classData, index, unitId);
+  const selected = availableLessons.find(l => l.id === lessonId);
+  const selfEval = buildSelfEval(classData, unit, students, unitScores, config,
+    lessonId === null ? availableLessons : availableLessons.filter(l => l.id === lessonId));
+  const history = lessonId === null ? selfEval : buildSelfEval(classData, unit, students, unitScores, config,
+    selected ? availableLessons.slice(0, availableLessons.indexOf(selected) + 1) : []);
   const distribution = {};
   for (const c of concepts) distribution[c.key] = stageCounts(students.map(s => cells[s.sid][c.key]));
 
@@ -263,14 +270,14 @@ export function analyze({ classData, index: indexIn, unitId, now, config = CONFI
   const lessonUnits = [...lessons.values()];
 
   return {
-    unitId, unit, concepts, students, cells, all, unitScores,
+    unitId, unit, lessonId, lesson: selected ?? null, lessons: availableLessons, concepts, students, cells, all, unitScores,
     _work: { grouped, difficulty },
     overview: buildOverview(students, grouped, keys, unitScores, now),
     distribution,
     weak: buildWeak(concepts, cells, students, config),
     problems: buildProblems(concepts, students, grouped, difficulty),
     selfEval,
-    ...buildInsights({ students, concepts, cells, unitScores, selfEval, grouped, keys, beforeDifficulty, beforeAt, config }),
+    ...buildInsights({ students, concepts, cells, unitScores, selfEval, history, lessonId, grouped, keys, beforeDifficulty, beforeAt, config }),
     trace: buildTrace(students, concepts, cells, all, links, config.trace.maxDepth),
     links,
     weeks: buildWeeks({ students, concepts, bySid, grouped, keys, difficulty, now, config }),

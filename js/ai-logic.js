@@ -135,9 +135,11 @@ function lessonsOf(analysis, classData, book, ai, index) {
   const all = Object.entries(classData.lessons ?? {})
     .filter(([, l]) => index ? rikaUnitOfLesson(l, index.units, index.cloudMap?.unitOf) === analysis.unitId : units.has(l.unitId))
     .map(([id, l]) => ({ id, date: day(l.date), title: l.title }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   // 古い授業を外しても、根拠には元の日付順の番号を使う。
   const start = Math.max(0, all.length - ai.lessonsMax);
+  if (analysis.lessonId != null) return all.flatMap((l, index) => l.id === analysis.lessonId
+    ? [{ ...l, index, title: book.text(l.title) }] : []);
   return all.slice(start).map((l, i) => ({ ...l, index: start + i, title: book.text(l.title) }));
 }
 
@@ -155,7 +157,7 @@ function reflectionsOf(analysis, lessons, labels, ai, names, sid) {
   }
   rows.sort((a, b) => b.lesson - a.lesson);
   const students = new Set(), reflections = [];
-  let truncated = lessons[0]?.index > 0, remaining = ai.reflectionsMaxChars;
+  let truncated = analysis.lessonId == null && lessons[0]?.index > 0, remaining = ai.reflectionsMaxChars;
   for (const { student, lesson, item } of rows) {
     if (!students.has(student) && students.size >= ai.reflectionsMaxStudents) {
       truncated = true;
@@ -238,7 +240,7 @@ export function buildClassData({ analysis, classData, index, config = CONFIG, ra
   const masked = maskText(plan, { names }).trim();
   if (masked) data.plan = cut(masked, ai.planMax);
   if (masked.length > ai.planMax) data.truncated = true;
-  const request = finish(data, ai, a.overview.measured);
+  const request = finish(data, ai, a.lessonId == null && a.overview.measured);
   if (!request) return null;
   labels.sent = new Set(data.reflections.map(r => r.student));
   return { ...request, labels, names };
@@ -275,7 +277,7 @@ export function buildStudentData({ analysis, classData, sid, index, config = CON
   };
   if (book.truncated) data.truncated = true;
   if (!data.truncated) delete data.truncated;
-  return finish(data, ai, a.unitScores[sid].score !== null);
+  return finish(data, ai, a.lessonId == null && a.unitScores[sid].score !== null);
 }
 
 function answerText(answer, hide, max) {

@@ -4,7 +4,7 @@ import { buildAskData, toStored } from '../js/ai-logic.js';
 import { confirmSend } from '../js/views/ai-box.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setupDom } from './helpers/dom.js';
+import { setupDom, waitFor } from './helpers/dom.js';
 import { analyze } from '../js/analysis.js';
 import { aiActions } from '../js/repo.js';
 import { CONFIG } from '../js/config.js';
@@ -253,7 +253,7 @@ test('小窓は更新後も先頭から確認でき、画面を離れると閉�
   let refresh;
   t.mock.method(globalThis, 'setInterval', fn => { refresh = fn; });
   await import('../js/main.js?ai');
-  await tick();
+  await waitFor(() => button(root, make) && !button(root, make).disabled);
   assert.ok(root.querySelectorAll('nav a').some(a => a.getAttribute('href') === '#/ai'));
   const leaving = button(root, make).events.click();
   location.hash = '#/';
@@ -265,7 +265,7 @@ test('小窓は更新後も先頭から確認でき、画面を離れると閉�
   events.hashchange();
   assert.ok(!button(root, make).disabled);
   const pending = button(root, make).events.click();
-  await tick();
+  await waitFor(() => document.body.querySelector('dialog'));
   const dialog = document.body.querySelector('dialog');
   await refresh();
   assert.ok(dialog.open);
@@ -670,9 +670,9 @@ test('AI の根拠から生徒や項目を開き、案を開いた位置にも�
   globalThis.window = { addEventListener(name, fn) { events[name] = fn; }, scrollTo(x, y) { this.scrollY = y; } };
   t.mock.method(globalThis, 'setInterval', () => 1);
   await import('../js/main.js?ai-trail');
-  await tick();
+  await waitFor(() => button(root, make) && !button(root, make).disabled);
   const pending = button(root, make).events.click();
-  await tick();
+  await waitFor(() => document.body.querySelector('dialog'));
   const dialog = document.body.querySelector('dialog');
   await root.querySelector('.reload button').events.click();
   assert.ok(dialog.open);

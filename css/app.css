@@ -367,6 +367,25 @@ main section { min-width: 0; box-shadow: 0 2px 6px #1e385006; }
 .support-reason { font-size: .85rem; color: #895d18; }
 .empty-state { padding: 1rem; color: #617187; }
 .items.jump button { background: #eaf1f9; color: var(--accent); font-weight: 500; }
+.scope-label { color: #315b84; font-size: .85rem; font-weight: 650; margin-bottom: .6rem; overflow-wrap: anywhere; }
+.workflow-heading { font-size: 1.1rem; margin: .6rem 0 0; }
+.workflow-shortcuts { display: flex; flex-wrap: wrap; gap: .5rem; }
+.workflow-shortcuts button { font-size: .85rem; background: #eaf1f9; color: #315b84; border-color: #dce4ec; }
+.lesson-focus { border-top: 3px solid #3e76ab; }
+.lesson-counts { color: #315b84; font-weight: 600; }
+.question-record { border-top: 1px solid var(--border); padding: .65rem 0; display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: .6rem; align-items: start; }
+.question-record a { font-size: .85rem; }
+.question-record p { margin: .25rem 0; }
+.lesson-support .lesson { margin-top: .5rem; }
+.lesson-support > a { margin-top: .8rem; }
+.comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; margin-top: 1.2rem; }
+.comparison-grid > div { min-width: 0; overflow-wrap: anywhere; }
+.comparison-grid h3 { font-size: 1rem; }
+.comparison-record { padding: .7rem 0; border-bottom: 1px solid var(--border); }
+.comparison-record p { font-size: .85rem; margin: .5rem 0; }
+.lesson-history .filter-field { max-width: 100%; }
+.lesson-history .filter-field select, #lesson { max-width: 28rem; width: 100%; text-overflow: ellipsis; }
+.lesson-history .axis { padding: 1rem 0 0; }
 @media (max-width: 1200px) {
   .sidebar { width: 195px; padding-inline: .8rem; }
   .workspace { padding: 1.5rem 1.2rem; }
@@ -376,6 +395,7 @@ main section { min-width: 0; box-shadow: 0 2px 6px #1e385006; }
   .metric-mark { display: none; }
 }
 @media (max-width: 1000px) {
+  .comparison-grid { grid-template-columns: minmax(0, 1fr); }
   #app { display: block; }
   .sidebar { position: static; width: 100%; height: auto; padding: .8rem 1.2rem; gap: .65rem; border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
   .brand small, .sidebar-note { display: none; }
@@ -387,6 +407,7 @@ main section { min-width: 0; box-shadow: 0 2px 6px #1e385006; }
   .metric-value { font-size: 1.9rem; }
 }
 @media (max-width: 600px) {
+  .question-record { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
   .sidebar { padding: .65rem .9rem; }
   .sidebar nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
   .sidebar nav a { font-size: .75rem; padding: .35rem; white-space: normal; justify-content: center; gap: .3rem; }

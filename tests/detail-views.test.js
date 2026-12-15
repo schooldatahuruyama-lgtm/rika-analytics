@@ -107,6 +107,7 @@ test('自動更新で開いたメモと操作位置、解答の件数を保つ',
   t.mock.method(globalThis, 'setInterval', fn => { refresh = fn; return 1; });
   await import('../js/main.js?detail');
   await new Promise(resolve => setImmediate(resolve));
+  root.querySelector('#lesson').events.change({ target: { value: 'lesson0' } });
   root.querySelectorAll('button').find(b => b.dataset.focusKey === 'answers-more').events.click();
   const shown = root.querySelector('.answers tbody').childElementCount;
   window.scrollY = 240;

@@ -2,6 +2,7 @@ import { el } from '../lib/dom.js';
 import { UNITS } from '../map-data.js';
 import { routeHash } from '../router.js';
 import { classesOfYear } from '../store.js';
+import { lessonLabel } from '../lesson-logic.js';
 
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const option = (value, label) => el('option', { value }, label);
@@ -25,12 +26,13 @@ function controls(store) {
       id, 'aria-label': label, onChange: e => change(e.target.value)
     }, ...items));
   const grades = [...new Set(UNITS.map(u => u.grade))];
-  return el('div', { class: 'controls', 'aria-label': '分析するクラスと単元' },
+  return el('div', { class: 'controls', 'aria-label': '分析するクラスと単元と授業' },
     select('year', '年度', store.selectYear),
     select('class', 'クラス', store.selectClass),
     select('unit', '単元', store.selectUnit, grades.map(grade =>
       el('optgroup', { label: grade + '年' }, UNITS.filter(u => u.grade === grade).map(u => option(u.id, u.title))))),
-    el('span', { class: 'scope-note' }, '集計範囲：単元内の全記録'),
+    select('lesson', '授業', value => store.selectLesson(value || null)),
+    el('span', { class: 'scope-note' }),
     el('div', { class: 'reload' }, el('button', { class: 'secondary', onClick: store.refresh }, '読み直す'),
       el('time', { title: '最後に読みこんだ時刻' })));
 }
@@ -81,12 +83,19 @@ export function render(root, ctx) {
     const year = root.querySelector('#year');
     const group = root.querySelector('#class');
     const unit = root.querySelector('#unit');
+    const lesson = root.querySelector('#lesson');
     setOptions(year, state.years.map(y => [y, y + '年度']));
     setOptions(group, classesOfYear(state.index, state.year).map(([id, c]) => [id, c.name]));
+    setOptions(lesson, [...(state.lessons ?? []).slice().reverse().map(l => [l.id, lessonLabel(l)]),
+      ['', '単元全体（以前のメモもここ）']]);
+    root.querySelector('.scope-note').textContent = state.lessonId
+      ? '振り返り：選択授業 ／ 解答集計：単元内の全記録'
+      : '集計範囲：単元内の全記録';
     if (!state.refreshing) {
       year.value = state.year;
       group.value = state.classId;
       unit.value = state.unitId;
+      lesson.value = state.lessonId ?? '';
     }
     const button = root.querySelector('.controls button');
     button.disabled = state.refreshing;

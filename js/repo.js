@@ -87,6 +87,15 @@ function chatPath(classId, unitId) {
   return 'analytics/ai/chat/' + classId + '/' + unitId;
 }
 
+// 既存規則の100文字以内のキーを使う。単元全体の保存先は変更しない。
+export async function aiScopeKey(unitId, lessonId) {
+  if (!validKey(unitId) || (lessonId != null && !validKey(lessonId))) throw new SourceError('server');
+  if (lessonId == null) return unitId;
+  const input = new TextEncoder().encode(JSON.stringify([unitId, lessonId]));
+  const digest = await crypto.subtle.digest('SHA-256', input);
+  return 'lesson-' + [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, '0')).join('');
+}
+
 function readResult(text) {
   if (!shortText(text, CONFIG.ai.resultMaxChars)) return null;
   try {
@@ -138,8 +147,8 @@ export function aiActions(net) {
       && list(result.improvements, out.improvements, improvement) && list(result.students, out.students, student);
   }
 
-  async function loadChat(classId, unitId) {
-    const rows = table(await net.get(chatPath(classId, unitId)));
+  async function loadChat(classId, unitId, lessonId) {
+    const rows = table(await net.get(chatPath(classId, await aiScopeKey(unitId, lessonId))));
     const entries = [];
     for (const [id, row] of Object.entries(rows)) {
       const { at, question, answer } = table(row);
@@ -150,8 +159,8 @@ export function aiActions(net) {
   }
 
   return {
-    loadAi: asSource(async (scope, id, unitId, onInvalid) => {
-      const row = table(await net.get(aiPath(scope, id, unitId)));
+    loadAi: asSource(async (scope, id, unitId, onInvalid, lessonId) => {
+      const row = table(await net.get(aiPath(scope, id, await aiScopeKey(unitId, lessonId))));
       const result = readResult(row.result);
       if (!validMemo(scope, result)) {
         onInvalid?.();
@@ -161,19 +170,25 @@ export function aiActions(net) {
         || row.createdAt < 0 || row.createdAt > CONFIG.ai.maxDateMs) return null;
       return { createdAt: row.createdAt, model: row.model, result };
     }),
-    saveAi: asSource((scope, id, unitId, { createdAt, model, result }) => {
-      const path = aiPath(scope, id, unitId);
+    saveAi: asSource(async (scope, id, unitId, { createdAt, model, result }, lessonId) => {
+      const path = aiPath(scope, id, await aiScopeKey(unitId, lessonId));
       if (!Number.isFinite(createdAt) || !modelName(model) || !validMemo(scope, result)) throw new SourceError('server');
       return net.put(path, { createdAt, model, result: resultText(result) });
     }),
     loadChat: asSource(loadChat),
-    saveChat: asSource(async (classId, unitId, entry) => {
-      const path = chatPath(classId, unitId);
+    savedLessonIds: asSource(async (classId, unitId, lessons) => {
+      if (!validKey(classId)) throw new SourceError('server');
+      const keys = table(await net.get('analytics/ai/class/' + classId, { shallow: true }));
+      const ids = await Promise.all(lessons.map(async l => Object.hasOwn(keys, await aiScopeKey(unitId, l.id)) ? l.id : null));
+      return ids.filter(id => id !== null);
+    }),
+    saveChat: asSource(async (classId, unitId, entry, lessonId) => {
+      const path = chatPath(classId, await aiScopeKey(unitId, lessonId));
       if (!validChat(entry)) throw new SourceError('server');
       const { id, at, question, answer } = entry;
       await net.put(path + '/' + id, { at, question, answer: resultText(answer) });
       try {
-        const rows = await loadChat(classId, unitId);
+        const rows = await loadChat(classId, unitId, lessonId);
         await Promise.allSettled(rows.slice(CONFIG.ai.chatKeep).map(row => net.remove(path + '/' + row.id)));
       } catch {
         // 質問は保存ずみ。古い質問は次の保存のときにも整理する。

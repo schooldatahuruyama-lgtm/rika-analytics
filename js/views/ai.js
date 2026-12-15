@@ -2,6 +2,8 @@ import { CONFIG } from '../config.js';
 import { buildClassData, buildStudentData, buildAskData, cleanResult, toStored } from '../ai-logic.js';
 import { el } from '../lib/dom.js';
 import { aiMessage, confirmSend, renderResult } from './ai-box.js';
+import { lessonLabel } from '../lesson-logic.js';
+import { historyPanel, historySnapshot } from './lesson-history.js';
 
 // ログインごとに別の箱を使う。同じ先生が入り直しても前の通信は引き継がない。
 const pages = new WeakMap();
@@ -18,12 +20,13 @@ const headings = { class: '次の授業の準備メモ', student: 'AI の案', a
 // ストアの state は切り替え時に書き換わるので、依頼先と名簿を先に取り出す。
 function box(ctx, kind, sid) {
   const { source, store, state } = ctx;
-  const { analysis, classId, unitId, classData, index } = state;
+  const { analysis, classId, unitId, lessonId, classData, index } = state;
   const id = sid ?? classId;
   const locationKey = ctx.route?.name ?? 'ai';
   const ask = kind === 'ask';
   const title = el('h2', {}, headings[kind]);
   const panel = el('section', { class: 'ai-box' }, title,
+    el('p', { class: 'scope-label' }, '対象：', lessonLabel(analysis.lesson)),
     ask && el('p', {}, '例: これを 5 分に縮めて／実験なしでやるには？／3番にはどう声をかける？'),
     el('p', {}, 'これは AI の案です。まちがいがあることがあります。元の記録も確かめてください。'),
     source?.demo && el('p', { class: 'demo' }, '練習モードの見本です。外へは送っていません。'));
@@ -35,7 +38,7 @@ function box(ctx, kind, sid) {
   }
 
   const uid = source.uid?.();
-  const boxKey = name => JSON.stringify([name, classId, unitId, sid]);
+  const boxKey = name => JSON.stringify([name, classId, unitId, lessonId, sid]);
   const key = boxKey(kind);
   if (!pages.has(store) || pages.get(store).uid !== uid) pages.set(store, { uid, boxes: new Map() });
   const session = pages.get(store);
@@ -64,7 +67,9 @@ function box(ctx, kind, sid) {
     onInput: () => { page.question = question.value; controls(); }
   });
   if (ask) panel.append(question, el('p', {}, '生徒の名前を書かないでください。『3番』と書くと、呼び名に直して送ります。'));
-  if (!available) panel.append(el('p', {}, 'データが足りません'));
+  if (!available) panel.append(el('p', {}, lessonId
+    ? 'この授業の振り返りがまだありません。単元全体の解答をもとに考えるときは、上の「授業」で「単元全体」を選んでください。'
+    : 'データが足りません'));
   const retry = el('div');
   panel.append(start, status, alert, retry, output);
 
@@ -145,6 +150,7 @@ function box(ctx, kind, sid) {
     rememberMemo();
     page.unsaved = false;
     page.loadState = stored ? 'found' : 'empty';
+    if (kind === 'class' && !page.plan && stored?.result?.plan) page.plan = stored.result.plan;
   }
 
   function load() {
@@ -159,9 +165,9 @@ function box(ctx, kind, sid) {
     begin('load');
     try {
       if (ask) {
-        page.history = await source.loadChat(classId, unitId);
+        page.history = await source.loadChat(classId, unitId, lessonId);
         page.loadState = page.history.length ? 'found' : 'empty';
-      } else replaceResult(await source.loadAi(kind, id, unitId, () => { page.error = invalidResult; }));
+      } else replaceResult(await source.loadAi(kind, id, unitId, () => { page.error = invalidResult; }, lessonId));
     } catch {
       page.loadState = 'failed';
       page.error = ask ? '保存した質問を読めませんでした。' : readError;
@@ -177,14 +183,15 @@ function box(ctx, kind, sid) {
     page.focus = start.dataset.focusKey;
     try {
       if (!ask) {
-        const latest = await source.loadAi(kind, id, unitId);
+        const latest = await source.loadAi(kind, id, unitId, undefined, lessonId);
         if (!shown()) return;
         if (latest?.createdAt !== createdAt || page.unsaved) {
           replaceResult(latest);
           page.error = 'ほかの所で作られた案がありました。それを出しました。作り直すときは、もう一度押してください。';
           return;
         }
-        if (latest && !confirm('今の結果が消えます。作り直しますか？')) return;
+        if (latest && !confirm(lessonId ? 'この授業の結果を置き換えます。他の授業のメモは残ります。作り直しますか？'
+          : '今の結果が消えます。作り直しますか？')) return;
         page.busy = 'confirm';
         page.update();
       }
@@ -230,7 +237,7 @@ function box(ctx, kind, sid) {
         page.question = '';
         page.update();
         try {
-          await source.saveChat(classId, unitId, entry);
+          await source.saveChat(classId, unitId, entry, lessonId);
         } catch (error) {
           entry.unsaved = true;
           throw error;
@@ -244,7 +251,7 @@ function box(ctx, kind, sid) {
         page.unsaved = true;
         page.busy = 'load';
         page.update();
-        const latest = await source.loadAi(kind, id, unitId);
+        const latest = await source.loadAi(kind, id, unitId, undefined, lessonId);
         if (!current()) return;
         if (latest?.createdAt !== createdAt) {
           page.error = 'ほかの所で案が作られていたので、この案は保存していません。保存するときは、作り直してください。';
@@ -252,7 +259,7 @@ function box(ctx, kind, sid) {
         }
         page.busy = 'save';
         page.update();
-        await source.saveAi(kind, id, unitId, page.stored);
+        await source.saveAi(kind, id, unitId, page.stored, lessonId);
         page.unsaved = false;
         rememberMemo();
       }
@@ -284,9 +291,11 @@ export function dashboardBoxes(ctx) {
   return el('div', { class: 'dashboard-ai' }, box(ctx, 'class'), box(ctx, 'ask'));
 }
 
+export const snapshot = historySnapshot;
+
 export function render(root, ctx) {
   const { index, classId, analysis } = ctx.state;
   root.replaceChildren(el('div', { class: 'dashboard' },
     el('h2', {}, 'AI の案（', index.classes[classId].name, '・', analysis.unit.title, '）'),
-    dashboardBoxes(ctx)));
+    dashboardBoxes(ctx), historyPanel(ctx)));
 }

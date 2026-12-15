@@ -145,6 +145,7 @@ export function confirmSend(data, info) {
     el('div', { class: 'ai-preview-body' }, title,
       el('p', {}, '生徒は『生徒A』などの呼び名で送ります。クラス名・出席番号・生徒 ID は送りません。振り返りの文の中に名前が書かれていると、そのまま送られます。下で確かめてください。'),
       el('p', {}, people, '・送る内容は約 ', info.chars, ' 字'),
+      el('p', {}, '振り返りは上で選んだ授業の範囲です。解答の点・人数・週ごとの推移は単元全体の参考情報です。'),
       el('p', {}, overview(context), context.plan && '・予定あり', data.memo && '・準備メモあり'),
       info.truncated && el('p', { class: 'notices' }, '多いので、新しいものだけを送ります'),
       preview(data)),
@@ -167,7 +168,7 @@ const groups = {
 };
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-function links(keys, focus, { students = [], sid, roster }) {
+function links(keys, focus, { students = [], sid, roster, readOnly }) {
   return keys.flatMap((key, i) => {
     const link = evidenceLink(key);
     if (link.type === 'reflection') {
@@ -179,7 +180,7 @@ function links(keys, focus, { students = [], sid, roster }) {
       if (id) link.route = routeHash('student', { sid: id });
       link.label = label + 'の振り返り（' + (Number(lesson) + 1) + ' 回目の授業）';
     }
-    return [i ? ' ／ ' : '', link.route ? el('a', {
+    return [i ? ' ／ ' : '', link.route && !readOnly ? el('a', {
       href: link.route, 'data-focus-key': focus + ':ref:' + i
     }, link.label) : link.label];
   });
@@ -222,10 +223,10 @@ function copyButton(result) {
     el('button', { 'data-focus-key': 'ai:copy', onClick: copy }, '授業の案をコピー'), status);
 }
 
-function studentRow(row, students) {
+function studentRow(row, students, readOnly) {
   const student = students.find(s => s.sid === row.sid);
   return el('div', { class: 'lesson' },
-    student ? el('a', { href: routeHash('student', { sid: student.sid }), 'data-focus-key': 'ai:student:' + student.sid },
+    student ? readOnly ? student.label : el('a', { href: routeHash('student', { sid: student.sid }), 'data-focus-key': 'ai:student:' + student.sid },
       student.label) : '（今はこのクラスにいない生徒）',
     row.seen && el('div', {}, '見えること: ', row.seen), row.action && el('div', {}, '手立て: ', row.action));
 }
@@ -253,7 +254,7 @@ function memoBody(result, options) {
       el('p', {}, '振り返りの文から AI が読み取った見立てです。決めつけず、生徒の画面で元の振り返りを確かめてください。'),
       Object.entries(studentKinds).flatMap(([kind, title]) => {
         const rows = students.filter(row => row.kind === kind);
-        return rows.length ? [el('h4', {}, `${title}（${rows.length} 人）`), ...rows.map(row => studentRow(row, options.students))] : [];
+        return rows.length ? [el('h4', {}, `${title}（${rows.length} 人）`), ...rows.map(row => studentRow(row, options.students, options.readOnly))] : [];
       }),
       !students.length && el('p', {}, '振り返りからは、特に見ておきたい生徒は読み取れませんでした。')),
     references([...lesson, ...improvements, ...students], 'ai:class:refs', { ...options, roster }));

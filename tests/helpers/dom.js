@@ -65,3 +65,11 @@ export function setupDom() {
   };
   return root;
 }
+
+export async function waitFor(check) {
+  for (let i = 0; i < 100; i++) {
+    if (check()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('画面の更新が完了しませんでした');
+}
