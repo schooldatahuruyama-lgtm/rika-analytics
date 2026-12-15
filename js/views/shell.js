@@ -70,7 +70,7 @@ export function render(root, ctx) {
     button.textContent = state.refreshing ? '読みこみ中…' : '読み直す';
     const loaded = time.format(state.loadedAt);
     root.querySelector('time').textContent = loaded;
-    for (const link of root.querySelectorAll('nav a')) {
+    for (const link of root.querySelectorAll('header nav a')) {
       if (link.hash === routeHash(route.name)) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }

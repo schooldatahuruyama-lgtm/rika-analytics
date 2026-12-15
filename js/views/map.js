@@ -21,9 +21,13 @@ function resultBar(a, concepts, unit) {
   return stackedBar(stageCounts(results.map(r => r ?? { stage: 'unmeasured' })), { unit });
 }
 
-function node({ title, href, focus, bar, current, classes = '', before, hint, label, style }) {
+function legend() {
+  return el('div', { class: 'legend' }, STAGES.map(s => el('span', {}, stageCell({ stage: s.id }), s.label)));
+}
+
+function node({ title, href, focus, bar, current, classes = '', before, hint, label, style, onClick }) {
   return el(href ? 'a' : 'span', {
-    class: ('map-node ' + classes).trim(), href, style, 'data-focus-key': focus,
+    class: ('map-node ' + classes).trim(), href, style, onClick, 'data-focus-key': focus,
     title: bar?.getAttribute('aria-label'), 'aria-label': label, 'aria-current': current ? 'true' : null
   }, before && el('small', {}, before), el('span', {}, title), bar, hint && el('small', {}, hint));
 }
@@ -32,11 +36,12 @@ function diagram({ kind, weights, layout, nodes, edges, label }) {
   const { place, cols, rows, count } = layout;
   const { inset } = CONFIG.view.map;
   const bounds = columnEdges(weights, inset);
+  const boxes = [...place.values()];
   const tracks = weights.map(w => `minmax(0,${w}fr)`).join(' ');
   const lines = el('svg', { class: 'map-edges', viewBox: '0 0 100 ' + rows,
     preserveAspectRatio: 'none', 'aria-hidden': 'true' },
     edges.map(({ from, to, type }) => el('path', {
-      class: type, d: edgePath(place.get(from), place.get(to), bounds)
+      class: type, d: edgePath(place.get(from), place.get(to), bounds, boxes)
     })));
   return el('div', { class: 'map-diagram', role: 'group', 'aria-label': label },
     el('div', { class: 'map-grid ' + kind,
@@ -70,7 +75,8 @@ function overview(a) {
     current && el('p', {}, el('a', { href: routeHash('map', { unitId: current.id }) },
       '上でえらんでいる単元（' + current.title + '）の図を見る')),
     el('div', { class: 'map-grades' }, treeOf(UNITS, CONCEPTS).map(gradeDiagram)),
-    el('p', { class: 'map-key' }, '色の帯は、クラスの理解の内訳です（記録のある単元だけに出ます）。'));
+    el('p', { class: 'map-key' }, '色の帯は、クラス全員の学習項目ごとの理解の内訳です。記録のある単元だけに出ます。'),
+    legend());
 }
 
 function crumbs(unit, selected) {
@@ -127,7 +133,7 @@ function unitSection(a, unit, selected) {
     figure,
     el('p', { class: 'map-key' }, '色の帯は、クラスの理解の内訳です。',
       extra && el('span', { class: 'map-wide' }, '「前提がもう 1 つ」などと書いた項目を押すと、その前提への線が点線で出ます。')),
-    el('div', { class: 'legend' }, STAGES.map(s => el('span', {}, stageCell({ stage: s.id }), s.label))));
+    legend());
 }
 
 function addLink(ctx, c, save, message) {
@@ -162,7 +168,7 @@ function addLink(ctx, c, save, message) {
     el('button', { onClick: add, 'data-focus-key': focus }, 'つながりを足す'));
 }
 
-function connections(ctx, c, save) {
+function connections(ctx, c, save, edit) {
   if (!c) return el('section', { class: 'map-detail' }, el('p', {}, ctx.route.params.conceptId
     ? 'この項目は、マップにありません' : '項目を押すと、つながりが出ます。'));
   const a = ctx.state.analysis;
@@ -173,11 +179,16 @@ function connections(ctx, c, save) {
     return el('div', {}, el('h3', {}, label), groups[kind].length ? groups[kind].map(key => {
       const other = conceptByKey(key);
       const unit = unitById(other.unitId);
-      return node({ title: other.title, href: routeHash('map', other), focus: 'map:flow:' + kind + ':' + key,
+      const href = routeHash('map', other);
+      return node({ title: other.title, href, focus: 'map:flow:' + kind + ':' + key,
+        onClick: e => {
+          if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) edit.focusAfter = href;
+        },
         before: other.unitId !== c.unitId && unit.grade + '年 ' + unit.title, bar: resultBar(a, [other]) });
     }) : el('p', {}, 'なし'));
   }
-  return el('section', { class: 'map-detail' }, el('h2', {}, unitById(c.unitId).title + '　' + c.title),
+  return el('section', { class: 'map-detail' },
+    el('h2', { tabindex: '-1', 'data-focus-key': 'map:detail' }, unitById(c.unitId).title + '　' + c.title),
     el('div', { class: 'map-now' }, bar, el('small', {}, bar?.getAttribute('aria-label') ?? 'まだ記録がありません（未測定）')),
     el('p', {}, el('a', { href: routeHash('concept', c), 'data-focus-key': 'map:concept' }, 'この項目のくわしい画面を見る')),
     el('p', {}, 'つながりは、再確認する候補を出すために使います。原因を決めるものではありません。'),
@@ -252,6 +263,7 @@ function mappings(ctx, save) {
 }
 
 export function render(root, ctx) {
+  const here = routeHash('map', ctx.route.params);
   const { unitId, conceptId } = ctx.route.params;
   const unit = unitById(unitId);
   const selected = unit && conceptId && conceptByKey(unitId + '/' + conceptId);
@@ -261,23 +273,18 @@ export function render(root, ctx) {
   const alert = el('div', { class: 'notices', role: 'alert' });
   const edit = edits.get(ctx.store) ?? {};
   edits.set(ctx.store, edit);
-  // マップの中でほかの図へ移ったら、前の図での「保存しました」は消す
-  const here = routeHash('map', ctx.route.params);
-  if (!edit.saving && edit.where !== here) {
-    edit.status = '';
-    if (!edit.stale) edit.error = '';
-  }
   edit.where = here;
   // クラスだけの切り替えでは、古い一覧のまま notices が空になる
   if (edit.stale && edit.stale !== index) {
     edit.stale = null;
     edit.error = '';
     edit.status = '保存しました。';
+    edit.statusAt = edit.staleAt;
   }
   function update(focus) {
     panel.disabled = !index.mapWritable || !!edit.saving || !!edit.stale;
-    status.textContent = edit.status ?? '';
-    alert.textContent = edit.error ?? '';
+    status.textContent = edit.statusAt === here ? edit.status : '';
+    alert.textContent = edit.stale || edit.errorAt === here ? edit.error : '';
     if (focus && !panel.disabled) {
       const target = [...panel.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focus);
       target?.focus({ preventScroll: true });
@@ -292,6 +299,7 @@ export function render(root, ctx) {
       undo?.();
       return;
     }
+    const origin = here;
     edit.saving = true;
     edit.error = edit.status = '';
     edit.update = update;
@@ -312,13 +320,18 @@ export function render(root, ctx) {
       const { indexOk, classOk } = await ctx.store.refresh();
       if (!indexOk || !classOk) throw new Error();
       edit.status = '保存しました。';
+      edit.statusAt = origin;
     } catch {
       if (written) {
         edit.stale = ctx.state.index;
+        edit.staleAt = origin;
         edit.error = '保存しましたが、新しい結果を読みこめませんでした。「読み直す」を押してください。';
       } else {
         undo?.();
-        edit.error = '保存できませんでした。通信と書きこみの許可を確かめてください。';
+        edit.errorAt = edit.where;
+        edit.error = edit.where === origin
+          ? '保存できませんでした。通信と書きこみの許可を確かめてください。'
+          : '前に開いていた図での変更を保存できませんでした。通信と書きこみの許可を確かめてください。';
       }
     } finally {
       edit.saving = false;
@@ -326,7 +339,7 @@ export function render(root, ctx) {
       edit.update = null;
     }
   }
-  if (unit) panel.append(unitSection(analysis, unit, selected), connections(ctx, selected, save));
+  if (unit) panel.append(unitSection(analysis, unit, selected), connections(ctx, selected, save, edit));
   else {
     if (unitId) panel.append(el('p', {}, 'この単元は、マップにありません'));
     panel.append(overview(analysis), mappings(ctx, save));
@@ -335,4 +348,6 @@ export function render(root, ctx) {
     !index.mapWritable && el('div', { class: 'notices' },
       'マップを直すには、Firebase の規則に先生用の置き場所を足す必要があります（docs/setup/rules.md）'), status, alert, panel));
   if (selected) panel.querySelector('.map-grid a[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (edit.focusAfter === here) panel.querySelector('.map-detail h2')?.focus({ preventScroll: true });
+  edit.focusAfter = null;
 }

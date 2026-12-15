@@ -74,9 +74,26 @@ export function columnEdges(weights, inset) {
   });
 }
 
-export function edgePath(a, b, edges) {
+export function edgePath(a, b, edges, boxes) {
   const x1 = edges[a.col].right, x2 = edges[b.col].left;
   const y1 = a.row + 1, y2 = b.row + 1;
+  if (boxes && b.col - a.col >= 2) {
+    const rows = Math.max(...boxes.map(box => box.row + 2));
+    const between = boxes.filter(box => a.col < box.col && box.col < b.col);
+    // 上から順に調べ、縦に動く距離が最も短いすきまを通す。
+    let lane = 0, best = Infinity;
+    for (let y = 0; y <= rows; y++) {
+      if (between.some(box => box.row < y && y < box.row + 2)) continue;
+      const distance = Math.abs(y - y1) + Math.abs(y - y2);
+      if (distance < best) {
+        lane = y;
+        best = distance;
+      }
+    }
+    const xa = edges[a.col + 1].left, xb = edges[b.col - 1].right;
+    const ma = (x1 + xa) / 2, mb = (xb + x2) / 2;
+    return `M${x1} ${y1}C${ma} ${y1} ${ma} ${lane} ${xa} ${lane}L${xb} ${lane}C${mb} ${lane} ${mb} ${y2} ${x2} ${y2}`;
+  }
   const m = (x1 + x2) / 2;
   return `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`;
 }

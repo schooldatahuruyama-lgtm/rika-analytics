@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupDom } from './helpers/dom.js';
 import { render } from '../js/views/map.js';
+import * as shell from '../js/views/shell.js';
+import { unitTree } from '../js/map-diagram-logic.js';
 import { parseRoute } from '../js/router.js';
 import { createStore } from '../js/store.js';
 import { analyze } from '../js/analysis.js';
 import { mapActions } from '../js/repo.js';
 import { LINKS } from '../js/map-links.js';
-import { UNITS, conceptByKey, unitById } from '../js/map-data.js';
+import { UNITS, CONCEPTS, conceptByKey, unitById } from '../js/map-data.js';
 
 const first = LINKS.find(l => l.kind === 'prereq');
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -309,4 +311,142 @@ test('点線の説明は、前提が 2 つ以上ある項目のある単元だ�
   ctx.route = parseRoute('#/map/sound');
   draw();
   assert.match(root.textContent, /その前提への線が点線で出ます/);
+});
+
+async function moveWhileSaving() {
+  const view = await setup();
+  const pending = Promise.withResolvers();
+  view.ctx.source.setUnitOf = () => pending.promise;
+  view.change();
+  view.ctx.route = parseRoute('#/map/sound');
+  view.draw();
+  assert.equal(view.root.querySelector('fieldset').disabled, true);
+  return { ...view, pending };
+}
+
+test('保存中に移ると、成功の文は元の図へ戻ったときだけ出る', async () => {
+  const { root, ctx, draw, pending } = await moveWhileSaving();
+  pending.resolve();
+  await tick();
+  assert.doesNotMatch(root.textContent, /保存しました/);
+  draw();
+  assert.doesNotMatch(root.textContent, /保存しました/);
+  ctx.route = parseRoute('#/map');
+  draw();
+  assert.match(root.textContent, /保存しました。/);
+});
+
+test('保存中に移って書きこみに失敗すると、前の図での変更だと知らせる', async () => {
+  const { root, ctx, draw, pending } = await moveWhileSaving();
+  pending.reject(new Error());
+  await tick();
+  assert.match(root.textContent, /前に開いていた図での変更を保存できませんでした。/);
+  assert.equal(root.querySelector('fieldset').disabled, false);
+  ctx.route = parseRoute('#/map');
+  draw();
+  assert.doesNotMatch(root.textContent, /保存できません/);
+});
+
+test('保存中に移って読みこみに失敗すると、移動先も編集を止め、復旧後は元の図だけに成功を出す', async () => {
+  const { root, ctx, draw, pending } = await moveWhileSaving();
+  const load = ctx.source.loadIndex;
+  ctx.source.loadIndex = async () => { throw new Error(); };
+  pending.resolve();
+  await tick();
+  assert.match(root.textContent, /保存しましたが、新しい結果を読みこめませんでした/);
+  assert.equal(root.querySelector('fieldset').disabled, true);
+  ctx.source.loadIndex = load;
+  await ctx.store.refresh();
+  assert.equal(root.querySelector('fieldset').disabled, false);
+  assert.doesNotMatch(root.textContent, /保存しました/);
+  ctx.route = parseRoute('#/map');
+  draw();
+  assert.match(root.textContent, /保存しました。/);
+});
+
+test('流れの図から移ると一度だけ詳細の見出しにフォーカスする', async () => {
+  const { root, ctx, draw } = await setup([], true, '#/map/light/straight');
+  const next = focusNode(root, 'map:flow:next:light/reflect-law');
+  next.events.click({});
+  ctx.route = parseRoute(next.getAttribute('href'));
+  draw();
+  const heading = root.querySelector('.map-detail h2');
+  assert.ok(document.activeElement === heading);
+  assert.equal(heading.dataset.focusKey, 'map:detail');
+  assert.equal(heading.getAttribute('tabindex'), '-1');
+  assert.deepEqual(heading.options, { preventScroll: true });
+  draw();
+  assert.ok(document.activeElement !== root.querySelector('.map-detail h2'));
+});
+
+test('修飾キーを押して流れの図を開いたときはフォーカスを移さない', async () => {
+  for (const key of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
+    const { root, ctx, draw } = await setup([], true, '#/map/light/straight');
+    const next = focusNode(root, 'map:flow:next:light/reflect-law');
+    next.events.click({ [key]: true });
+    ctx.route = parseRoute(next.getAttribute('href'));
+    draw();
+    assert.ok(document.activeElement !== root.querySelector('.map-detail h2'));
+  }
+});
+
+test('全体の図に集計の説明と単元の図と同じ色の見本を出す', async () => {
+  const { root, ctx, draw } = await setup();
+  assert.equal(root.querySelector('.map-key').textContent, '色の帯は、クラス全員の学習項目ごとの理解の内訳です。記録のある単元だけに出ます。');
+  const legend = root.querySelector('.legend').textContent;
+  ctx.route = parseRoute('#/map/light');
+  draw();
+  assert.equal(legend, root.querySelector('.legend').textContent);
+});
+
+test('上のバーを更新しても今いる場所のリンクには現在のページの印を付けない', async () => {
+  const { root, ctx } = await setup([], true, '#/map/light');
+  render(shell.render(root, ctx), ctx);
+  shell.render(root, ctx);
+  const map = root.querySelectorAll('header nav a').find(a => a.hash === '#/map');
+  assert.equal(map.getAttribute('aria-current'), 'page');
+  assert.equal(root.querySelector('.map-crumbs a').getAttribute('aria-current'), undefined);
+});
+
+test('次に学ぶ項目で組みこみを消して足し直すと元のつながりに戻る', async t => {
+  const { root, cloudMap } = await setup([], true, '#/map/' + first.from);
+  const old = globalThis.confirm;
+  globalThis.confirm = () => true;
+  t.after(() => { globalThis.confirm = old; });
+  focusNode(root, 'remove:' + first.id).events.click();
+  await tick();
+  assert.equal(cloudMap.removed[first.id], true);
+  const [kind, unit, target] = root.querySelectorAll('.map-add select');
+  kind.value = 'next';
+  unit.value = conceptByKey(first.to).unitId;
+  unit.events.change();
+  target.value = first.to;
+  root.querySelector('.map-add button').events.click();
+  await tick();
+  assert.deepEqual(cloudMap.removed, {});
+  assert.deepEqual(cloudMap.links, {});
+  assert.ok(focusNode(root, 'remove:' + first.id));
+});
+
+test('項目をえらんでいないときは点線を強調しない', async () => {
+  const { root } = await setup([], true, '#/map/sound');
+  assert.ok(root.querySelector('.extra'));
+  for (const line of root.querySelectorAll('.extra')) assert.doesNotMatch(line.getAttribute('class'), /\bon\b/);
+});
+
+test('前提が輪になっていても木の線と点線をすべて出す', async () => {
+  const { root, ctx, draw } = await setup([], true, '#/map/light');
+  ctx.state.analysis.links.push({ from: 'light/reflect-law', to: 'light/straight', kind: 'prereq' });
+  draw();
+  const { extra } = unitTree(ctx.state.analysis.links, 'light');
+  assert.ok(extra.length);
+  assert.equal(root.querySelectorAll('path').length, root.querySelectorAll('.map-grid .map-node').length - 1 + extra.length);
+});
+
+test('項目のない単元では教材がまだないことを知らせる', async t => {
+  const { root, draw } = await setup([], true, '#/map/light');
+  const items = CONCEPTS.splice(0);
+  t.after(() => CONCEPTS.push(...items));
+  draw();
+  assert.match(root.textContent, /教材がまだありません/);
 });

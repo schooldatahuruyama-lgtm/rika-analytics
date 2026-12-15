@@ -11,6 +11,7 @@ class Element {
   setAttribute(key, value) {
     this.attrs.set(key, String(value));
     if (key === 'value') this.value = String(value);
+    if (key === 'href' && value.startsWith('#')) this.hash = value;
     if (key === 'data-focus-key') this.dataset.focusKey = value;
   }
   getAttribute(key) { return this.attrs.get(key); }
