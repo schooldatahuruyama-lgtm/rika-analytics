@@ -755,7 +755,7 @@ test('二軸の順、時間、空欄、名簿のリンク、重複しない参�
   const axes = root.querySelectorAll('.axis');
   assert.deepEqual(axes.map(a => a.tag), ['section', 'section']);
   const [lesson, students] = axes;
-  assert.equal(lesson.querySelector('h3').textContent, '軸 1　次の授業に入れること');
+  assert.equal(lesson.querySelector('h3').textContent, '次の授業に入れること');
   assert.match(lesson.textContent, /クラスのようす（振り返り 4 人分から）.*一部の振り返り.*角度に疑問/s);
   assert.match(lesson.textContent, /屈折（計 5 分）.*「どの線？」.*板書: 色を変える.*なぜ: 区別するため/s);
   assert.deepEqual(lesson.querySelectorAll('ol li').map(n => n.textContent.trim()), ['図を示す\n生徒: 線を引く（3 分）', '比べる（2 分）', '映す']);
@@ -764,7 +764,7 @@ test('二軸の順、時間、空欄、名簿のリンク、重複しない参�
   assert.equal(more.querySelector('summary').textContent, 'ほかに入れること: 反射');
   assert.equal(more.querySelector('summary').dataset.focusKey, 'ai:class:lesson-1');
   assert.doesNotMatch(more.textContent, /屈折|なぜ|準備|問いかけ|見届けること|生徒:|0 分/);
-  assert.equal(students.querySelector('h3').textContent, '軸 2　個別に見ておきたい生徒');
+  assert.equal(students.querySelector('h3').textContent, '個別に見ておきたい生徒');
   assert.deepEqual(students.querySelectorAll('h4').map(n => n.textContent),
     ['分かっていない可能性がある（1 人）', 'まちがって覚えている可能性がある（1 人）', '手立てがあるとよい（1 人）']);
   assert.equal(students.querySelector('a').getAttribute('href'), '#/student/s99-001');
@@ -806,7 +806,7 @@ test('コピー成功と失敗をボタンのそばに知らせる', async t => 
     copied = text;
   } } }));
   await draw();
-  const copy = get('軸 1 をコピー');
+  const copy = get('授業の案をコピー');
   assert.equal(copy.dataset.focusKey, 'ai:copy');
   const status = root.querySelector('.axis').querySelectorAll('span').find(n => n.getAttribute('role') === 'status');
   await copy.events.click();
