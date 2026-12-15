@@ -219,7 +219,7 @@ function copyButton(result) {
     }
   }
   return el('div', { class: 'items' },
-    el('button', { 'data-focus-key': 'ai:copy', onClick: copy }, '軸 1 をコピー'), status);
+    el('button', { 'data-focus-key': 'ai:copy', onClick: copy }, '授業の案をコピー'), status);
 }
 
 function studentRow(row, students) {
@@ -239,7 +239,7 @@ function memoBody(result, options) {
     changed && el('p', { role: 'alert' }, 'この準備メモを作ったあとで、出席番号が変わった生徒がいます。『参考にした記録』のリンクは、確かめられる物だけ付けています。作り直すと確かです。'),
     plan && el('p', {}, '予定: ', plan),
     el('section', { class: 'axis' },
-      el('h3', {}, '軸 1　次の授業に入れること'),
+      el('h3', {}, '次の授業に入れること'),
       el('h4', {}, `クラスのようす（振り返り ${people} 人分から）`),
       truncated && el('small', {}, '（一部の振り返りを使っています）'),
       summary.length ? summary.map(text => el('p', {}, text)) : el('p', {}, '振り返りからは、まだ読み取れませんでした。'),
@@ -249,7 +249,7 @@ function memoBody(result, options) {
       improvements.map(row => el('p', {}, row.target, ': ', row.change,
         row.reason && el('small', {}, el('br'), 'なぜ: ', row.reason)))),
     el('section', { class: 'axis' },
-      el('h3', {}, '軸 2　個別に見ておきたい生徒'),
+      el('h3', {}, '個別に見ておきたい生徒'),
       el('p', {}, '振り返りの文から AI が読み取った見立てです。決めつけず、生徒の画面で元の振り返りを確かめてください。'),
       Object.entries(studentKinds).flatMap(([kind, title]) => {
         const rows = students.filter(row => row.kind === kind);
