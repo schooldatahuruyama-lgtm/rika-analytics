@@ -6,6 +6,7 @@ export function parseRoute(hash) {
   if (parts.includes('')) return home;
   try {
     const [first, second] = parts.map(decodeURIComponent);
+    if (name === 'map' && parts.length === 1) return { name, params: { unitId: first } };
     if (name === 'student' && parts.length === 1) return { name, params: { sid: first } };
     if ((name === 'concept' || name === 'map') && parts.length === 2) return { name, params: { unitId: first, conceptId: second } };
   } catch {
@@ -19,5 +20,6 @@ export function routeHash(name, params = {}) {
   if (name === 'concept' || (name === 'map' && params.unitId && params.conceptId)) {
     return '#/' + name + '/' + [params.unitId, params.conceptId].map(encodeURIComponent).join('/');
   }
+  if (name === 'map' && params.unitId) return '#/map/' + encodeURIComponent(params.unitId);
   return name === 'map' || name === 'growth' || name === 'ai' ? '#/' + name : '#/';
 }

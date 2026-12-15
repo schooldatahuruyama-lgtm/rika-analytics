@@ -7,8 +7,9 @@ export function createTrail() {
 
   function move(from, hash) {
     if (last()?.hash === hash) return pages.pop();
-    // となりの生徒に移っても、もどる先は変えない。
-    if (parseRoute(from.hash).name === 'student' && parseRoute(hash).name === 'student') return null;
+    // となりの生徒やマップの中に移っても、もどる先は変えない。
+    const { name } = parseRoute(from.hash);
+    if ((name === 'student' || name === 'map') && parseRoute(hash).name === name) return null;
     pages.push(from);
     if (pages.length > CONFIG.view.backMax) pages.shift();
     return null;

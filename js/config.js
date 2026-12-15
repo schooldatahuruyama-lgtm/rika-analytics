@@ -29,7 +29,10 @@ export const CONFIG = {
   selfEval: { min: 1, max: 4 }, // 自己評価の段階の範囲
   weeks: { max: 12 },           // 移り変わりに出す週の数（新しい方を残す）
   detail: { maxAnswers: 300 },  // 生徒の解答の一覧の最大件数
-  view: { backMax: 20, answerFirst: 5, answerPageSize: 30, supportTop: 5, weakTop: 3, foldLength: 120 },
+  view: {
+    backMax: 20, answerFirst: 5, answerPageSize: 30, supportTop: 5, weakTop: 3, foldLength: 120,
+    map: { inset: 0.07, overviewWeights: [2, 7] }
+  },
   demo: { retryRate: 0.5, retryCorrectRate: 0.8, retryDelayMs: 30000, extraRate: 0.2, extraDelayMs: 60000 },
   ai: {
     memoVersion: 2,

@@ -24,3 +24,14 @@ test('上限をこえたら古い順に忘れる', () => {
   for (let i = CONFIG.view.backMax; i > 0; i--) assert.equal(trail.move({ hash: hash(i + 1) }, hash(i)).hash, hash(i));
   assert.equal(trail.last(), null);
 });
+
+test('マップの中では単元や項目を移っても来た道を積まない', () => {
+  const trail = createTrail();
+  trail.move(page, '#/map');
+  let hash = '#/map';
+  for (const next of ['#/map/light', '#/map/light/straight', '#/map/sound', '#/map']) {
+    assert.equal(trail.move({ hash }, next), null);
+    assert.equal(trail.last(), page);
+    hash = next;
+  }
+});

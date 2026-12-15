@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeLinks, linksOf, traceBack, rikaUnitOfLesson } from '../js/map-logic.js';
+import { mergeLinks, linksOf, nextOf, traceBack, rikaUnitOfLesson } from '../js/map-logic.js';
 import { LINKS, builtinLinkId } from '../js/map-links.js';
 import { UNITS, CONCEPTS, conceptByKey } from '../js/map-data.js';
 
@@ -259,4 +259,10 @@ test('AI の規則は先生だけに許し、案・判断・質問の形を確�
   assert.match(chat.question['.validate'], /length <= 500/);
   assert.match(chat.answer['.validate'], /length <= 60000/);
   assert.equal(chat.$other['.validate'], false);
+});
+
+test('nextOf は自分を前提にする項目だけを重なりなく返す', () => {
+  const link = { from: A, to: B, kind: 'prereq' };
+  assert.deepEqual(nextOf([link, link, { from: C, to: A, kind: 'prereq' },
+    { from: A, to: C, kind: 'related' }, { from: A, to: D, kind: 'advanced' }], A), [B]);
 });

@@ -32,7 +32,8 @@ test('CONFIG の分析まわりの値', () => {
   assert.deepEqual(CONFIG.selfEval, { min: 1, max: 4 });
   assert.deepEqual(CONFIG.weeks, { max: 12 });
   assert.deepEqual(CONFIG.detail, { maxAnswers: 300 });
-  assert.deepEqual(CONFIG.view, { backMax: 20, answerFirst: 5, answerPageSize: 30, supportTop: 5, weakTop: 3, foldLength: 120 });
+  assert.deepEqual(CONFIG.view, { backMax: 20, answerFirst: 5, answerPageSize: 30, supportTop: 5, weakTop: 3, foldLength: 120,
+    map: { inset: 0.07, overviewWeights: [2, 7] } });
 });
 
 test('FIREBASE は授業ログと同じ公開値', () => {

@@ -85,23 +85,69 @@ details[open] > summary { margin-bottom: .5rem; }
 .dashboard button[hidden] { display: none; }
 
 .map-panel { min-width: 0; margin: 0; padding: 0; border: none; }
-.map-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
-.map-tree { max-height: 70vh; overflow: auto; }
-.map-tree details details, .map-tree .map-item { margin-left: .7rem; }
-.map-item { display: flex; gap: .5rem; align-items: center; border-top: 1px solid var(--border); }
-.map-item a { flex: 1; justify-content: start; }
-.map-item a[aria-current] { font-weight: bold; background: #deeff3; }
-.map-item .bar { width: 25%; height: .8rem; }
-.map-item button { flex-shrink: 0; }
+.map-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .4rem; font-size: .9rem; }
+.map-diagram { overflow-x: auto; padding: .25rem 0; }
+.map-grid {
+  position: relative; display: grid; --half: 2.25rem;
+  grid-template-columns: var(--tracks);
+  grid-template-rows: repeat(var(--rows), var(--half));
+}
+.map-grid.all { --half: 1.75rem; }
+.map-grid.unit { min-width: calc(var(--cols) * 6.75rem); max-width: calc(var(--cols) * 13rem); }
+.map-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.map-edges path { fill: none; stroke: #9fb0ba; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.map-edges .prereq { stroke: #5c7a88; stroke-width: 2; }
+.map-edges .extra { stroke: #9fb0ba; stroke-dasharray: 5 4; }
+/* もう 1 つの前提への点線は、えらんだ項目の道すじのときだけ出す（箱の裏を通って読みにくいため） */
+.map-edges .extra:not(.on) { display: none; }
+.map-edges .on { stroke: var(--accent); stroke-width: 3.5; }
+.map-node {
+  grid-column: var(--c); grid-row: var(--r) / span 2; margin: .3rem var(--inset);
+  position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: center; gap: .2rem;
+  padding: .2rem .55rem; min-width: 0; min-height: 0;
+  background: white; border: 1.5px solid #9fb0ba; border-radius: 10px;
+  color: inherit; text-decoration: none; font-size: .85rem; line-height: 1.3; text-align: center;
+}
+.map-node > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+a.map-node { min-height: 44px; }
+a.map-node:hover { border-color: var(--accent); background: #f2f9fb; }
+.map-node .bar { height: .4rem; border-radius: 3px; flex: none; }
+.map-node small { font-size: .7rem; color: #50616c; line-height: 1.1; font-weight: normal; }
+.map-node.root, .map-node.field { background: #164e61; color: white; border-color: #164e61; font-weight: bold; }
+.map-node.root > span { -webkit-line-clamp: 3; }
+/* 矢じり: 前提のある箱の左はし */
+.map-grid.unit .map-node.has-in::after {
+  content: ''; position: absolute; left: -7px; top: 50%; translate: 0 -50%;
+  border: 5px solid transparent; border-left: 7px solid #5c7a88; border-right: 0;
+}
+.map-node.path { border-color: var(--accent); background: #eef7f9; }
+.map-node[aria-current] { border: 3px solid var(--accent); background: #deeff3; font-weight: bold; }
+.map-grades { display: grid; gap: 1rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); align-items: start; }
+.map-grades section { padding: 0; border: none; }
+.map-grades h3 { margin: 0 0 .25rem; }
+.map-key { font-size: .85rem; color: #50616c; }
+.map-now { display: grid; gap: .2rem; max-width: 30rem; }
+.map-flow {
+  display: grid; grid-template-columns: minmax(0, 1fr) 2.5rem minmax(0, 1fr) 2.5rem minmax(0, 1fr);
+  align-items: center; margin: 1rem 0;
+}
+.map-flow > div:not(.map-arrow), .map-side > div { display: grid; gap: .4rem; align-content: center; }
+.map-flow h3, .map-side h3 { font-size: .85rem; color: #50616c; margin: 0; }
+.map-flow .map-node, .map-side .map-node { margin: 0; min-height: 3rem; }
+.map-flow p, .map-side p { margin: 0; min-height: 3rem; display: flex; align-items: center; }
+.map-arrow { height: 2px; background: #5c7a88; position: relative; margin: 1.6rem .3rem 0; }
+.map-arrow::after {
+  content: ''; position: absolute; right: -2px; top: 50%; translate: 0 -50%;
+  border: 6px solid transparent; border-left: 8px solid #5c7a88; border-right: 0;
+}
+.map-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.map-remove { display: flex; justify-content: space-between; align-items: center; gap: .5rem; border-top: 1px solid var(--border); }
+.map-remove button { flex-shrink: 0; }
 .map-add { display: flex; gap: .75rem; flex-wrap: wrap; align-items: end; margin-top: 1rem; }
 .map-add label { max-width: 100%; }
 .map-add select, .map-units small { display: block; }
 .map-units th { width: 55%; }
 .map-panel:disabled :disabled { cursor: default; }
-@media (min-width: 768px) {
-  .map-columns { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-}
-
 @media (max-width: 600px) {
   .toolbar {
     display: grid;
@@ -160,14 +206,29 @@ details[open] > summary { margin-bottom: .5rem; }
   .chart-scroll { overflow-x: auto; }
   .line-chart { min-width: 680px; }
 
-  .map-columns section:not(.map-tree) .map-item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: .5rem 0;
+  /* 単元の図は字下げとかぎ形の線で縦に並べる */
+  .map-grid.unit {
+    --half: 1.75rem; --indent: 1.1rem; min-width: 0; max-width: none;
+    grid-template-columns: repeat(var(--cols), var(--indent)) minmax(0, 1fr);
+    grid-template-rows: repeat(calc(var(--count) * 2), var(--half));
   }
-  .map-item button { grid-area: 1 / 2; }
-  .map-item .bar { grid-column: 1 / -1; }
-  .map-columns section:not(.map-tree) .bar { width: 100%; }
+  .map-grid.unit .map-edges, .map-grid.unit .map-node.has-in::after, .map-wide { display: none; }
+  .map-grid.unit .map-node {
+    grid-column: var(--c) / -1; grid-row: calc(var(--i) * 2 + 1) / span 2;
+    margin-inline: 0; text-align: left; align-items: stretch;
+  }
+  .map-grid.unit .map-node:not(.root)::before {
+    content: ''; position: absolute; right: 100%; bottom: 50%;
+    width: calc(var(--indent) / 2 + 1.5px); height: calc((var(--up) * 2 - 1) * var(--half) + .3rem);
+    border: solid #5c7a88; border-width: 0 0 2px 2px; border-bottom-left-radius: 8px; margin-right: 1.5px;
+    pointer-events: none;
+  }
+  .map-flow { grid-template-columns: minmax(0, 1fr); }
+  .map-arrow { width: 2px; height: 1.4rem; margin: .3rem auto; }
+  .map-arrow::after {
+    right: auto; left: 50%; top: auto; bottom: -2px; translate: -50% 0;
+    border: 6px solid transparent; border-top: 8px solid #5c7a88; border-bottom: 0;
+  }
 }
 
 .ai-box :is(input, textarea) {

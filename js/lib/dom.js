@@ -1,4 +1,4 @@
-const svgTags = new Set(['svg', 'rect', 'polyline', 'circle', 'text', 'line', 'g']);
+const svgTags = new Set(['svg', 'path', 'rect', 'polyline', 'circle', 'text', 'line', 'g']);
 
 export function el(tag, attrs, ...children) {
   const node = svgTags.has(tag)
