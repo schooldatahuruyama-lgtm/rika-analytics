@@ -109,3 +109,10 @@ test('全20単元で列をとびこえる点線の横の部分が箱の中を通
   }
   assert.ok(checked > 0);
 });
+
+test('箱の一覧が空なら、列をとびこえる線も今までの曲線にする', () => {
+  const edges = columnEdges([1, 1, 1], 0.1);
+  const a = { col: 0, row: 2 }, b = { col: 2, row: 2 };
+  assert.equal(edgePath(a, b, edges, []), edgePath(a, b, edges));
+  assert.doesNotMatch(edgePath(a, b, edges, []), /L/);
+});

@@ -450,3 +450,25 @@ test('項目のない単元では教材がまだないことを知らせる', as
   draw();
   assert.match(root.textContent, /教材がまだありません/);
 });
+
+test('つながりを消している間に相手の図へ移って失敗しても、移った先のフォーカスを動かさない', async t => {
+  const { root, ctx, draw } = await setup([], true, '#/map/light/straight');
+  const old = globalThis.confirm;
+  globalThis.confirm = () => true;
+  t.after(() => { globalThis.confirm = old; });
+  const pending = Promise.withResolvers();
+  ctx.source.removeLink = () => pending.promise;
+  const link = LINKS.find(l => l.kind === 'prereq' && l.from === 'light/straight' && l.to === 'light/reflect-law');
+  focusNode(root, 'remove:' + link.id).events.click();
+  const next = focusNode(root, 'map:flow:next:light/reflect-law');
+  next.events.click({});
+  ctx.route = parseRoute(next.getAttribute('href'));
+  draw();
+  // 同じつながりの「消す」ボタンが、移った先の図にも同じ鍵である
+  assert.ok(focusNode(root, 'remove:' + link.id));
+  assert.equal(document.activeElement.dataset.focusKey, 'map:detail');
+  pending.reject(new Error());
+  await tick();
+  assert.match(root.textContent, /前に開いていた図での変更を保存できませんでした。/);
+  assert.equal(document.activeElement.dataset.focusKey, 'map:detail');
+});

@@ -77,7 +77,7 @@ export function columnEdges(weights, inset) {
 export function edgePath(a, b, edges, boxes) {
   const x1 = edges[a.col].right, x2 = edges[b.col].left;
   const y1 = a.row + 1, y2 = b.row + 1;
-  if (boxes && b.col - a.col >= 2) {
+  if (boxes?.length && b.col - a.col >= 2) {
     const rows = Math.max(...boxes.map(box => box.row + 2));
     const between = boxes.filter(box => a.col < box.col && box.col < b.col);
     // 上から順に調べ、縦に動く距離が最も短いすきまを通す。

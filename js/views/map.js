@@ -335,7 +335,8 @@ export function render(root, ctx) {
       }
     } finally {
       edit.saving = false;
-      edit.update(written ? after : focus);
+      // ほかの図へ移っていたら、そこのフォーカスは動かさない（同じ鍵のボタンが両方の図にあるため）
+      edit.update(edit.where === origin ? (written ? after : focus) : undefined);
       edit.update = null;
     }
   }
