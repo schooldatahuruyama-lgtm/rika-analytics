@@ -67,6 +67,8 @@ function draw() {
     && previous.classId === classId && previous.unitId === unitId;
   const sameHash = previous?.hash === hash;
   const samePage = sameHash && sameGroup && navHash !== hash;
+  const mapUnit = route.name === 'map' ? route.params.unitId : undefined;
+  const sameMap = sameGroup && mapUnit && previous.mapUnit === mapUnit && navHash !== hash;
   const top = window.scrollY;
   let restored;
   if (!sameGroup || status !== 'ready' || navHash === hash) trail.clear();
@@ -82,14 +84,14 @@ function draw() {
   const back = last && { hash: last.hash, label: backLabel(last.hash, analysis.students) };
   const ctx = { state, store, route, source, back, navigate, restore: restored?.view };
   const focusKey = document.activeElement?.dataset.focusKey;
-  const openKeys = samePage ? opened() : restored?.open;
+  const openKeys = samePage || sameMap ? opened() : restored?.open;
   const main = shell.render(root, ctx);
   if (samePage && previous.analysis === analysis && status === 'ready') return;
 
   if (!samePage) clear(main);
   if (status === 'ready') views[route.name].render(main, ctx);
   else login.render(main, ctx);
-  previous = { hash, name: route.name, status, year, classId, unitId, analysis };
+  previous = { hash, name: route.name, status, year, classId, unitId, mapUnit, analysis };
   for (const node of root.querySelectorAll('details')) {
     if (openKeys?.has(node.getAttribute('data-open-key'))) node.open = true;
   }
@@ -97,7 +99,7 @@ function draw() {
     const target = [...root.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focusKey);
     target?.focus({ preventScroll: true });
   }
-  window.scrollTo(0, samePage ? top : restored?.y ?? 0);
+  window.scrollTo(0, samePage || sameMap ? top : restored?.y ?? 0);
 }
 
 store.subscribe(draw);

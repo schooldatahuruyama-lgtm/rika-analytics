@@ -36,6 +36,11 @@ export function linksOf(links, key) {
   return r;
 }
 
+// この項目を前提にしている項目
+export function nextOf(links, key) {
+  return [...new Set(links.filter(l => l.kind === 'prereq' && l.from === key).map(l => l.to))];
+}
+
 // 前提を幅優先でさかのぼる（近い順）。同じ項目は 1 回で、輪になっていても止まる
 export function traceBack(links, key, maxDepth) {
   const result = [];
