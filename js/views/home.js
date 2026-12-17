@@ -4,53 +4,9 @@ import { routeHash } from '../router.js';
 import { el } from '../lib/dom.js';
 import { stackedBar, stageCell } from '../lib/charts.js';
 import { dashboardBoxes } from './ai.js';
-import { lessonLabel, reflectionRows } from '../lesson-logic.js';
+import { lessonHome } from './lesson.js';
+import { notebookSnapshot } from './notebook.js';
 import { historyPanel, historySnapshot } from './lesson-history.js';
-
-function shortcuts(root, hasAi) {
-  return el('div', { class: 'workflow-shortcuts', 'aria-label': '授業後の確認手順' },
-    [['疑問を見る', '.lesson-focus'], ...(hasAi ? [['補足を決める', '.dashboard-ai']] : []), ['声かけを確認', '.lesson-support']]
-      .map(([label, selector]) => el('button', { class: 'secondary', 'data-focus-key': 'flow:' + selector, onClick: () => {
-        const title = root.querySelector(selector)?.querySelector('h2');
-        if (!title) return;
-        title.setAttribute('tabindex', '-1');
-        title.focus({ preventScroll: true });
-        title.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      } }, label)));
-}
-
-function lessonFocus(a) {
-  if (!a.lesson) return el('section', { class: 'lesson-focus' }, el('h2', {}, '単元全体を表示しています'),
-    el('p', {}, a.lessons?.length ? '上の「授業」で対象を選ぶと、その授業の疑問から次の準備へ進めます。'
-      : 'この単元に対応する授業がありません。学習内容マップで授業ログの単元との対応を確認してください。'));
-  const rows = reflectionRows(a);
-  const submitted = new Set(rows.map(r => r.sid));
-  const missing = a.students.filter(s => !submitted.has(s.sid));
-  const questions = rows.filter(r => r.record.question?.trim());
-  const line = ({ sid, label, record }) => el('article', { class: 'question-record' },
-    studentLink({ sid, label }, 'question', 'の原文 →'), el('p', { class: 'note' }, record.question));
-  const rest = questions.slice(CONFIG.view.reflectionFirst);
-  return el('section', { class: 'lesson-focus' },
-    el('div', { class: 'scope-label' }, lessonLabel(a.lesson)), el('h2', {}, '1　この授業の疑問を見る'),
-    el('p', { class: 'lesson-counts' }, `振り返り ${submitted.size} / ${a.students.length} 人　疑問の記入 ${questions.length} 人`),
-    el('p', { class: 'panel-description' }, '疑問の記入は学びの手がかりです。疑問があることだけで、理解不足とは判断しません。'),
-    questions.length ? questions.slice(0, CONFIG.view.reflectionFirst).map(line)
-      : el('p', {}, submitted.size ? 'この授業では、疑問の欄に記入がありません。分かったことも生徒画面で確認できます。' : 'この授業の振り返りはまだありません。'),
-    rest.length > 0 && el('details', { 'data-open-key': 'questions:more' },
-      el('summary', { 'data-focus-key': 'questions:more' }, `残り ${rest.length} 人の疑問を見る`), rest.map(line)),
-    missing.length > 0 && el('details', { 'data-open-key': 'lesson:missing' },
-      el('summary', { 'data-focus-key': 'lesson:missing' }, `この授業の記録なし（${missing.length} 人）`),
-      el('p', {}, '未提出・欠席などの理由は、この記録からは分かりません。未理解という判定ではありません。'),
-      el('div', { class: 'items' }, missing.map(s => studentLink(s, 'missing')))));
-}
-
-function lessonSupport(a) {
-  if (!a.lesson) return null;
-  return el('section', { class: 'lesson-support' }, el('h2', {}, '3　声をかける生徒を確認する'),
-    el('p', { class: 'panel-description' }, 'この授業の低い自己評価と、単元累積の解答記録から挙げた候補です。番号を押すと同じ授業の原文を確認できます。'),
-    a.support.length ? supportItems(a.support) : el('p', {}, '現在の条件に当てはまる候補はいません。'),
-    el('a', { href: routeHash('students'), 'data-focus-key': 'lesson:students' }, '全員の振り返りを見る →'));
-}
 
 function studentLink(st, area, extra = '') {
   return el('a', { 'data-focus-key': area + ':student:' + st.sid, href: routeHash('student', { sid: st.sid }) }, st.label, extra);
@@ -121,8 +77,9 @@ function overview(a) {
     el('div', {}, el('h2', {}, name), el('div', { class: 'metric-value' }, value), el('p', {}, note)),
     el('span', { class: 'metric-mark', 'aria-hidden': 'true' }, symbol));
   return el('div', { class: 'metrics' },
-    metric('平均正答率', pct(o.rate), '単元累積・1 回目 ' + pct(o.firstTryRate), '↗'),
-    metric('要支援候補', a.support.length + ' 人', a.lesson ? '声をかける候補と理由を下で確認' : '理由を「今、確かめること」で確認', '!', 'metric-attention'),
+    metric('平均正答率', pct(o.rate), a.lesson ? '単元累積・やり直しを含む' : '単元累積・1 回目 ' + pct(o.firstTryRate), '↗'),
+    a.lesson ? metric('初回正答率', pct(o.firstTryRate), '単元累積・やり直しを除く', '◎')
+      : metric('要支援候補', a.support.length + ' 人', '理由を「今、確かめること」で確認', '!', 'metric-attention'),
     metric('測定ずみの生徒', `${o.measured} / ${o.total} 人`, '単元の点を出せる人数', '▦', 'metric-measured'));
 }
 
@@ -177,7 +134,7 @@ function heatmap(a, dialog) {
 
 export function snapshot(root) {
   const table = root.querySelector('.heatmap');
-  return { heatLeft: table?.scrollLeft ?? 0, heatTop: table?.scrollTop ?? 0, ...historySnapshot(root) };
+  return { heatLeft: table?.scrollLeft ?? 0, heatTop: table?.scrollTop ?? 0, ...historySnapshot(root), ...notebookSnapshot(root) };
 }
 
 export function render(root, ctx) {
@@ -189,8 +146,8 @@ export function render(root, ctx) {
   const top = insights(a, classData);
   const checks = records(a, classData);
   if (!a.concepts.length) {
-    root.replaceChildren(...[lessonFocus(a),
-      ...(ctx.source ? [dashboardBoxes(ctx)] : []), lessonSupport(a), historyPanel(ctx),
+    root.replaceChildren(...[lessonHome(root, ctx),
+      ctx.source && dashboardBoxes(ctx), historyPanel(ctx),
       el('section', {}, 'この単元は、理科クエストの教材がまだありません'), top].filter(Boolean));
     if (checks) root.append(checks);
     return;
@@ -208,9 +165,8 @@ export function render(root, ctx) {
   }
   const position = ctx.restore ?? snapshot(root);
   const dashboard = root.querySelector('.dashboard');
-  dashboard.replaceChildren(...[a.lesson && shortcuts(root, !!ctx.source), lessonFocus(a),
-    ...(ctx.source ? [a.lesson && el('h2', { class: 'workflow-heading' }, '2　次の授業の補足を決める'), dashboardBoxes(ctx)] : []),
-    lessonSupport(a), historyPanel(ctx),
+  dashboard.replaceChildren(...[lessonHome(root, ctx),
+    ctx.source && dashboardBoxes(ctx), historyPanel(ctx),
     el('h2', { class: 'workflow-heading' }, '単元全体の学習状況'), overview(a),
     ...(a.overview.rate === null ? [el('p', {}, 'この単元には、まだ解答のデータがありません。')] : []),
     el('div', { class: 'dashboard-middle' }, distribution(a), heatmap(a, dialog)),

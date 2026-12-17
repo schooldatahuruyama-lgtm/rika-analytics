@@ -210,14 +210,14 @@ function finish(data, ai, measured) {
   return { data, info };
 }
 
-export function buildClassData({ analysis, classData, index, config = CONFIG, random, plan }) {
+export function buildClassData({ analysis, classData, index, config = CONFIG, random, plan, reflectionSid }) {
   const { ai } = config;
   const a = analysis;
   const names = classNames(index);
   const book = material(ai, names);
   const items = book.items(a.concepts.filter(knownConcept));
   if (!a.unit || !a.students.length) return null;
-  const labels = studentLabels(a.students.map(s => s.sid), random);
+  const labels = studentLabels(a.students.filter(s => reflectionSid == null || s.sid === reflectionSid).map(s => s.sid), random);
   const lessons = lessonsOf(a, classData, book, ai, index);
   const rates = new Map(a.weak.map(w => [w.key, w.understoodRate]));
   const concepts = items.map(c => ({

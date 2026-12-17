@@ -276,30 +276,12 @@ button.secondary { color: var(--accent); background: white; border: 1px solid va
 }
 
 /* 総合ダッシュボード。表とAIの本文は読みやすさを保ち、枠組みで情報を整理する。 */
-#app { display: flex; min-height: 100vh; }
 .skip-link { position: fixed; left: 1rem; top: -5rem; z-index: 100; padding: .6rem 1rem; background: white; }
 .skip-link:focus { top: 1rem; }
-.sidebar {
-  width: 230px; flex-shrink: 0; position: sticky; top: 0; height: 100dvh;
-  padding: 1.75rem 1.15rem; background: white; border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; gap: 2.5rem; overflow-y: auto;
-}
-.brand { display: flex; align-items: center; gap: .65rem; }
-.brand-mark { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; border-radius: 10px; background: var(--accent); color: white; font-size: 1.5rem; }
-.brand strong { font-size: 1rem; white-space: nowrap; }
-.brand small { display: block; margin-top: .25rem; color: #65758a; font-size: .6rem; letter-spacing: .06em; }
-.sidebar nav { display: grid; gap: .5rem; }
-.sidebar nav a { justify-content: flex-start; gap: .7rem; padding: .65rem .75rem; color: #5b6b80; border: 0; border-radius: 8px; font-size: .92rem; }
-.sidebar nav a::before { content: attr(data-symbol); width: 22px; flex-shrink: 0; font-size: 1.2rem; text-align: center; }
-.sidebar nav a[aria-current] { color: var(--accent); background: #eaf1f9; font-weight: 700; }
-.sidebar-note { margin-top: auto; border-top: 1px solid var(--border); padding-top: 1.2rem; color: #65758a; font-size: .75rem; }
-.sidebar-note p { margin-bottom: 0; }
-.workspace { flex: 1; min-width: 0; max-width: 1600px; margin-inline: auto; padding: 1.75rem 2rem; }
 .page-header { background: none; border: 0; }
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.4rem; }
 .page-heading h1 { font-size: 1.75rem; letter-spacing: .015em; white-space: normal; }
 .page-description { color: #62738a; font-size: .875rem; margin: .25rem 0 0; }
-.page-heading .demo { margin: 0; padding: .35rem .65rem; background: #edf2f7; color: #53667d; border: 1px solid #dce4ec; font-size: .75rem; }
 .controls { display: flex; gap: .65rem; align-items: center; }
 .filter-field { display: flex; align-items: center; gap: .4rem; padding: 0 .6rem; border: 1px solid #dce4ec; background: white; border-radius: 8px; min-width: 0; }
 .filter-field > span { color: #5c6d82; font-size: .75rem; white-space: nowrap; }
@@ -369,15 +351,6 @@ main section { min-width: 0; box-shadow: 0 2px 6px #1e385006; }
 .items.jump button { background: #eaf1f9; color: var(--accent); font-weight: 500; }
 .scope-label { color: #315b84; font-size: .85rem; font-weight: 650; margin-bottom: .6rem; overflow-wrap: anywhere; }
 .workflow-heading { font-size: 1.1rem; margin: .6rem 0 0; }
-.workflow-shortcuts { display: flex; flex-wrap: wrap; gap: .5rem; }
-.workflow-shortcuts button { font-size: .85rem; background: #eaf1f9; color: #315b84; border-color: #dce4ec; }
-.lesson-focus { border-top: 3px solid #3e76ab; }
-.lesson-counts { color: #315b84; font-weight: 600; }
-.question-record { border-top: 1px solid var(--border); padding: .65rem 0; display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: .6rem; align-items: start; }
-.question-record a { font-size: .85rem; }
-.question-record p { margin: .25rem 0; }
-.lesson-support .lesson { margin-top: .5rem; }
-.lesson-support > a { margin-top: .8rem; }
 .comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; margin-top: 1.2rem; }
 .comparison-grid > div { min-width: 0; overflow-wrap: anywhere; }
 .comparison-grid h3 { font-size: 1rem; }
@@ -387,32 +360,16 @@ main section { min-width: 0; box-shadow: 0 2px 6px #1e385006; }
 .lesson-history .filter-field select, #lesson { max-width: 28rem; width: 100%; text-overflow: ellipsis; }
 .lesson-history .axis { padding: 1rem 0 0; }
 @media (max-width: 1200px) {
-  .sidebar { width: 195px; padding-inline: .8rem; }
-  .workspace { padding: 1.5rem 1.2rem; }
-  .brand { gap: .4rem; }
-  .brand strong { font-size: .9rem; }
-  .brand-mark { width: 32px; height: 36px; }
   .metric-mark { display: none; }
 }
 @media (max-width: 1000px) {
   .comparison-grid { grid-template-columns: minmax(0, 1fr); }
-  #app { display: block; }
-  .sidebar { position: static; width: 100%; height: auto; padding: .8rem 1.2rem; gap: .65rem; border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
-  .brand small, .sidebar-note { display: none; }
-  .sidebar nav { display: flex; flex-wrap: wrap; gap: .25rem; }
-  .sidebar nav a { padding: .45rem .7rem; }
   .dashboard-ai { grid-template-columns: minmax(0, 1fr); }
   .dashboard-middle { grid-template-columns: minmax(0, 1fr); }
   .heatmap-panel .heatmap { max-height: 350px; }
   .metric-value { font-size: 1.9rem; }
 }
 @media (max-width: 600px) {
-  .question-record { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
-  .sidebar { padding: .65rem .9rem; }
-  .sidebar nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
-  .sidebar nav a { font-size: .75rem; padding: .35rem; white-space: normal; justify-content: center; gap: .3rem; }
-  .sidebar nav a::before { display: none; }
-  .workspace { padding: 1rem .9rem; }
   .page-heading { align-items: flex-start; flex-direction: column; gap: .6rem; margin-bottom: 1rem; }
   .page-heading h1 { font-size: 1.4rem; }
   .controls { display: flex; flex-wrap: wrap; gap: .5rem; }

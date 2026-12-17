@@ -22,3 +22,18 @@ export function reflectionRows(analysis) {
   return analysis.students.flatMap(st => (analysis.selfEval[st.sid]?.lessons ?? [])
     .map(record => ({ ...st, record })));
 }
+
+export const supportGroups = [
+  ['self', '自己評価のみ'], ['both', '両方に該当'], ['answers', '単元の解答のみ']
+];
+
+export function lessonSummary(analysis) {
+  const rows = reflectionRows(analysis);
+  const levels = rows.map(r => r.record.level).filter(Number.isFinite);
+  return {
+    questions: rows.filter(r => r.record.question?.trim()),
+    submitted: new Set(rows.map(r => r.sid)),
+    average: levels.length ? (levels.reduce((a, b) => a + b, 0) / levels.length).toFixed(1) : '—',
+    rated: levels.length
+  };
+}

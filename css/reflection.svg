@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 550 210" fill="none" aria-hidden="true"><defs><linearGradient id="water" x2="0" y2="1"><stop stop-color="#85c9fa"/><stop offset="1" stop-color="#4d8df1"/></linearGradient></defs>
+<path d="M60 38h410v127q0 22-22 22H82q-22 0-22-22Z" fill="#d5eaff" stroke="#90b8ea" stroke-width="3"/>
+<path d="M62 75Q96 68 130 75T198 75T266 75T334 75T402 75T468 75v91q0 19-19 19H81q-19 0-19-19Z" fill="url(#water)"/>
+<path d="M265 8v195" stroke="#3d69ad" stroke-width="1.8" stroke-dasharray="5 5"/><path d="M85 168L265 75L445 168" stroke="#ffb720" stroke-width="6"/><path d="M85 168L265 75L445 168" stroke="#fff9d6" stroke-width="2"/>
+<path d="M148 127l19-2-13 13ZM382 127l-19-2 13 13Z" fill="#fff3b0"/><circle cx="265" cy="75" r="6" fill="white"/><path d="M232 93a38 38 0 0 0 66 0" stroke="white" stroke-width="1.5"/>
+<g stroke="#eafcff" stroke-width="2"><circle cx="104" cy="94" r="5"/><circle cx="125" cy="110" r="3"/><circle cx="380" cy="106" r="6"/><circle cx="404" cy="127" r="3"/><path d="M67 50h395"/></g></svg>

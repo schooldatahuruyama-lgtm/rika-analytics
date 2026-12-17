@@ -1,3 +1,4 @@
+import { icon } from '../lib/icons.js';
 import { el } from '../lib/dom.js';
 import { UNITS } from '../map-data.js';
 import { routeHash } from '../router.js';
@@ -7,11 +8,11 @@ import { lessonLabel } from '../lesson-logic.js';
 const time = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const option = (value, label) => el('option', { value }, label);
 const navigation = [
-  ['home', 'ホーム', '▦', '総合ダッシュボード', 'クラスの理解度と、次の指導を確認する'],
-  ['students', '生徒別分析', '♙', '生徒別分析', '気になる生徒を選び、振り返りと学習状況を確認する'],
-  ['growth', '成長と定着', '↗', '成長と定着', '学習の積み重ねと、理解の変化をたどる'],
-  ['map', '学習内容マップ', '⌘', '学習内容マップ', '学ぶ順序と、項目どうしのつながりを見る'],
-  ['ai', 'AI の案', '✧', 'AI 指導サポート', '授業の準備メモを作り、次の手立てを考える']
+  ['home', '授業ホーム', 'home', '授業ホーム', 'クラスの理解度と、次の指導を確認する'],
+  ['students', '生徒別分析', 'students', '生徒別分析', '気になる生徒を選び、振り返りと学習状況を確認する'],
+  ['growth', '成長と定着', 'growth', '成長と定着', '学習の積み重ねと、理解の変化をたどる'],
+  ['map', '学習内容マップ', 'map', '学習内容マップ', '学ぶ順序と、項目どうしのつながりを見る'],
+  ['ai', '準備メモ', 'book', '準備メモとAIの案', '授業の準備メモを作り、次の手立てを考える']
 ];
 
 export function backLink(back) {
@@ -54,30 +55,47 @@ export function render(root, ctx) {
         e.preventDefault(); root.querySelector('main').focus();
       } }, '本文へ移動'),
       el('aside', { class: 'sidebar' },
-        el('div', { class: 'brand' }, el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, '▥'),
-          el('div', {}, el('strong', {}, '理科学習分析'), el('small', {}, 'LEARNING ANALYTICS'))),
+        el('div', { class: 'brand' }, el('span', { class: 'brand-mark', 'aria-hidden': 'true' }),
+          el('strong', {}, '理科アナリティクス')),
         ready && el('nav', { 'aria-label': 'メインメニュー' }, navigation
           .map(([name, label, symbol]) => {
             const hash = routeHash(name);
-            return el('a', { href: hash, 'aria-label': label, 'data-symbol': symbol, 'data-focus-key': 'menu:' + name,
-              onClick: e => navigate?.(hash, e) }, label);
+            return el('a', { href: hash, 'aria-label': label, 'data-focus-key': 'menu:' + name,
+              onClick: e => navigate?.(hash, e) }, icon(symbol), name === 'map' ? el('span', {}, el('span', { class: 'long-label' }, '学習内容'), 'マップ') : label);
           })),
-        el('div', { class: 'sidebar-note' }, el('strong', {}, '教師専用画面'),
-          el('p', {}, '理科クエスト・授業ログ連携'))),
+        el('div', { class: 'top-actions' },
+          source.demo ? el('span', { class: 'demo' }, '練習モード', el('span', {}, '（架空のデータ）')) : el('span', {}, '先生専用'),
+          ready && el('button', { class: 'settings', 'aria-label': '年度・クラス・単元・授業の切替', 'aria-controls': 'selectors', 'aria-expanded': 'false',
+            onClick: e => {
+              const selectors = root.querySelector('#selectors');
+              selectors.hidden = !selectors.hidden;
+              e.currentTarget.setAttribute('aria-expanded', String(!selectors.hidden));
+              if (!selectors.hidden) root.querySelector('#class').focus();
+            } }, '切替', icon('down')))),
       el('div', { class: 'workspace' },
         el('header', { class: 'page-header' },
-          el('div', { class: 'page-heading' }, el('div', {}, el('h1', {}, '理科学習分析'), el('p', { class: 'page-description' })),
-            source.demo && el('div', { class: 'demo' }, '練習モード（架空のデータ）')),
-          ready && controls(store)),
+          el('div', { class: 'page-heading' }, el('h1', {}, '理科アナリティクス'), el('p', { class: 'page-description' })),
+          ready && el('div', { id: 'selectors' }, controls(store))),
         el('div', { class: 'notices', role: 'status' }), el('main', { id: 'main-content', tabindex: '-1' }),
         el('footer', {}, el('button', { class: 'secondary', 'data-focus-key': 'clear-local', onClick: () => {
-          if (confirm('この端末に取り置いた記録を消しますか？（記録そのものは消えません）')) store.clearLocal();
+          if (confirm('この端末に取り置いた記録とこのタブの手書きメモを消しますか？（元の記録は消えません）')) {
+            ctx.clearNotebook?.();
+            store.clearLocal();
+          }
         } }, 'この端末のデータを消す'))));
   }
 
   if (ready) {
     const current = route.name === 'student' ? 'students' : route.name === 'concept' ? 'home' : route.name;
     const meta = navigation.find(([name]) => name === current) ?? navigation[0];
+    const compact = !!state.lessonId && current === 'home' && route.name !== 'concept' && state.analysis?.students.length;
+    const header = root.querySelector('header');
+    const mode = compact ? 'lesson' : 'standard';
+    if (header.getAttribute('data-layout') !== mode) {
+      header.setAttribute('data-layout', mode);
+      root.querySelector('#selectors').hidden = !!compact;
+      root.querySelector('.settings').setAttribute('aria-expanded', String(!compact));
+    }
     root.querySelector('h1').textContent = meta[3];
     root.querySelector('.page-description').textContent = meta[4];
     const year = root.querySelector('#year');
