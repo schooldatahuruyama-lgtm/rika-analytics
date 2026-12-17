@@ -15,7 +15,7 @@
 ## 開き方
 
 1. [授業ログ](https://schooldatahuruyama-lgtm.github.io/jugyo-log/)に先生としてログインします。
-2. 同じブラウザで [理科学習分析](https://schooldatahuruyama-lgtm.github.io/rika-analytics/) を開きます（公開後）。
+2. 同じブラウザで [理科アナリティクス](https://schooldatahuruyama-lgtm.github.io/rika-analytics/) を開きます。
 3. 「切替」で年度・クラス・単元・授業を選びます。初めは単元の最後の授業を表示します。
 
 このアプリにはログイン画面がありません。ログインしていないときは「授業ログを開く」から進んでください。
@@ -129,7 +129,16 @@
 
 ## 公開後の確認
 
-先生の端末で確かめます。
+[授業ホーム版](https://github.com/schooldatahuruyama-lgtm/rika-analytics/commit/db0c4adea133173e3f91bb7724f8f6d1342a146b) を 2026-12-17 に公開しました。公開先の Chromium での確認と、実際のアカウントが必要な確認を分けて記録します。
+
+| 授業ホーム版で確認すること | 結果 | 日付 |
+|---|---|---|
+| GitHub Pages の公開処理と、配信された HTML・CSS・SVG・JavaScript の照合 | [公開成功](https://github.com/schooldatahuruyama-lgtm/rika-analytics/actions/runs/50059332075)。52 ファイルすべてがテストした内容と一致 | 2026-12-17 |
+| 未ログインで開いたときの表示 | 先生用のログイン案内を表示。生徒情報の表示なし | 2026-12-17 |
+| [練習モード](https://schooldatahuruyama-lgtm.github.io/rika-analytics/?demo=1) での絞り込み、AI 相談の取り消しと発問例の採用、メモ保存・復元・消去 | 画面幅 1440、390、320 px で確認 | 2026-12-17 |
+| 先生の端末でのクラス数・生徒数・解答数の照合、生徒アカウントでの閲覧制限、実際の AI への送信と保存 | この版では未確認 | |
+
+### 過去の公開版での確認
 
 | 確認すること | 結果 | 日付 |
 |---|---|---|
