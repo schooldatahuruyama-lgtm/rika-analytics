@@ -1,3 +1,4 @@
+import { questionComposer, notebookSnapshot } from './notebook.js';
 import { backLink } from './shell.js';
 import { studentBox } from './ai.js';
 import { CONFIG, stageInfo } from '../config.js';
@@ -109,6 +110,24 @@ function note(lesson, field, label) {
   return el('div', {}, el('strong', {}, label), text);
 }
 
+function reflectionPanel(ctx, st) {
+  const a = ctx.state.analysis;
+  const lessons = a.selfEval[st.sid].lessons;
+  const panel = reflections(lessons);
+  if (!a.lesson || !lessons.length) return panel;
+  const group = a.support.find(s => s.sid === st.sid)?.group;
+  const hints = {
+    self: 'できたところと、まだ気になっているところを一つずつ教えてくれる？',
+    both: 'どこまでは自分の考えと合っていた？ その先を一緒に確かめよう。',
+    answers: '今日の内容を図や言葉で説明すると、どうなるかな？'
+  };
+  const hint = a.unitScores[st.sid].score === null ? '今日、どこまで試せたか教えてくれる？'
+    : hints[group] ?? '次はどんな条件で試してみたい？';
+  panel.append(el('div', { class: 'saved-text' }, el('strong', {}, '声かけの例　'), hint));
+  if (lessons[0].question?.trim()) questionComposer(ctx)?.compose(panel, st);
+  return panel;
+}
+
 function reflections(lessons) {
   return el('section', {}, el('h2', {}, '授業ごとの振り返り'),
     !lessons.length && 'まだ記録がありません',
@@ -120,7 +139,7 @@ function reflections(lessons) {
 }
 
 export function snapshot(root) {
-  return { answers: root.querySelector('.answers tbody')?.childElementCount };
+  return { ...notebookSnapshot(root), answers: root.querySelector('.answers tbody')?.childElementCount };
 }
 
 export function render(root, ctx) {
@@ -136,7 +155,7 @@ export function render(root, ctx) {
   const { answers } = studentDetail(a, classData, sid);
   const shown = ctx.restore?.answers ?? snapshot(root).answers;
   const sections = [
-    ['振り返り', reflections(a.selfEval[sid].lessons)],
+    ['振り返り', reflectionPanel(ctx, st)],
     ['AI の案', studentBox(ctx, sid)],
     ['判定と根拠', evidence(a, sid)], ['点の移り変わり', timeline(state, sid)],
     ['解答', answersTable(answers, shown)]

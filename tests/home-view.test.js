@@ -97,7 +97,7 @@ test('画面下の取り置き消去は確認してから行う', t => {
   t.after(() => { globalThis.confirm = old; });
   for (const ok of [false, true]) {
     globalThis.confirm = message => {
-      assert.equal(message, 'この端末に取り置いた記録を消しますか？（記録そのものは消えません）');
+      assert.equal(message, 'この端末に取り置いた記録とこのタブの手書きメモを消しますか？（元の記録は消えません）');
       return ok;
     };
     button.events.click();
@@ -152,5 +152,5 @@ test('上の欄に読み直すボタンとナビを出し、練習の帯を短�
   assert.equal(root.querySelector('header button').textContent, '読み直す');
   for (const area of ['header', 'footer']) assert.equal(root.querySelector(area + ' button').getAttribute('class'), 'secondary');
   assert.equal(root.querySelector('.demo').textContent, '練習モード（架空のデータ）');
-  assert.deepEqual(root.querySelectorAll('nav a').map(n => n.textContent), ['ホーム', '生徒別分析', '成長と定着', '学習内容マップ', 'AI の案']);
+  assert.deepEqual(root.querySelectorAll('nav a').map(n => n.textContent), ['授業ホーム', '生徒別分析', '成長と定着', '学習内容マップ', '準備メモ']);
 });

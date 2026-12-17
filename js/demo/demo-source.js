@@ -63,6 +63,10 @@ export function createDemoSource({ now, demoDelayMs = CONFIG.ai.demoDelayMs }) {
   }
 
   return {
+    activityExample(title) {
+      if (title === '全反射') return '全反射が起きるときの光の道筋を図に描き、隣の人に説明してもらう。';
+      if (title === '水と光') return '空気から水へ光が進むとき、法線を引いて入射角と屈折角を比べてもらう。';
+    },
     demo: true, uid: () => null, loadClass, async loadIndex() { return structuredClone(index); },
     ...mapActions(write, now),
     ai: {

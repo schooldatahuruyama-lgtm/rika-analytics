@@ -266,11 +266,12 @@ test('不正な記述の型が含まれてもホームの表示が止まらな�
   assert.doesNotMatch(root.textContent, /object Object/);
 });
 
-test('ホームでは疑問・補足・声かけの順で原文に進み、未提出を区別する', () => {
+test('ホームでは疑問から原文と声かけ理由別の一覧に進み、未提出を区別する', () => {
   const root = setupDom(), state = stateOf();
   home.render(root, { state, source: {}, store: { state } });
   const text = root.textContent;
-  assert.match(text, /1　この授業の疑問を見る.*今回の疑問.*2　次の授業の補足を決める.*3　声をかける生徒を確認する/s);
+  assert.match(text, /生徒の疑問.*今回の疑問.*声かけ候補.*自己評価のみ1人.*次の授業の準備メモ/s);
+  assert.equal(root.querySelector('.support-legend a').getAttribute('href'), '#/students/self');
   assert.match(text, /記録なし（1 人）.*未理解という判定ではありません/);
   assert.equal(root.querySelector('.question-record a').getAttribute('href'), '#/student/b');
   assert.doesNotMatch(root.querySelector('.lesson-focus').textContent, /前の疑問/);

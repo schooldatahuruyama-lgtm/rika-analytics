@@ -1,3 +1,4 @@
+import { questionComposer, reviewCard, notebookSnapshot } from './notebook.js';
 import { CONFIG } from '../config.js';
 import { buildClassData, buildStudentData, buildAskData, cleanResult, toStored } from '../ai-logic.js';
 import { el } from '../lib/dom.js';
@@ -291,11 +292,14 @@ export function dashboardBoxes(ctx) {
   return el('div', { class: 'dashboard-ai' }, box(ctx, 'class'), box(ctx, 'ask'));
 }
 
-export const snapshot = historySnapshot;
+export function snapshot(root) {
+  return { ...historySnapshot(root), ...notebookSnapshot(root) };
+}
 
 export function render(root, ctx) {
   const { index, classId, analysis } = ctx.state;
   root.replaceChildren(el('div', { class: 'dashboard' },
+    analysis.lesson && ctx.notebook && el('div', { class: 'lesson-columns' }, questionComposer(ctx)?.panel, reviewCard(ctx)),
     el('h2', {}, 'AI の案（', index.classes[classId].name, '・', analysis.unit.title, '）'),
     dashboardBoxes(ctx), historyPanel(ctx)));
 }

@@ -10,6 +10,24 @@ const baseDate = '2026-12-11';
 const year = 2026;
 const day = 86400000;
 const base = Date.parse(baseDate + 'T10:00:00+09:00');
+const lightReflections = {
+  lesson4: {
+    2: { learned: '水面ではね返る光の道筋を観察した。', question: '水面が波打つとどうなるんだろう。' },
+    5: { learned: '光を当てる角度を変えると、空気側の光が消えた。', question: '水から空気に出るときだけ全反射が起こるの？' },
+    8: { learned: 'ある角度から光が全部はね返った。', question: '全反射が始まる角度はどの物質でも同じですか？' },
+    11: { learned: '光を閉じ込められることが分かった。', question: '光ファイバーの中で光はどう進んでいますか？' },
+    14: { learned: '水面の上が見えなくなる向きがあった。', question: '水の中から見上げると、水面が鏡のように見えるのはなぜ？' }
+  },
+  lesson5: {
+    1: { learned: 'スクリーンに上下が逆の像が映った。', question: '物を近づけると急に映らなくなるのはなぜ？' },
+    4: { learned: '虫眼鏡で見たときと違って、矢印が逆向きになった。', question: 'どうしてスクリーンに映る像は上下左右が逆になるの？' },
+    7: { learned: 'レンズを通る光が集まるところがあった。', question: 'レンズの上半分を隠したら、像も半分になるのかな？' },
+    10: { learned: 'レンズによって像が映る場所が変わっていた。', question: '焦点距離はレンズの厚さで変わりますか？' },
+    13: { learned: '物体を遠ざけると、映る像は小さくなった。', question: '像が物体と同じ大きさになる場所はどこですか？' },
+    16: { learned: '近くの文字を虫眼鏡で見ると大きく見えた。', question: '虫眼鏡で大きく見える像をスクリーンに映せますか？' }
+  },
+};
+
 const notes = {
   light: [
     ['光の進み方', '穴を一直線にしたときだけ光が見えた。', '霧の日はどうして光の道が見えるのかな。'],
@@ -125,7 +143,10 @@ export function buildDemoFileText() {
         const updatedAt = Date.parse(lessons[id].date + 'T11:00:00+09:00');
         const row = (records[id] ??= {});
         row[sid] = { level, updatedAt };
-        if ((number + i) % 3 === 0) Object.assign(row[sid], { learned, question });
+        if ((number + i) % 3 === 0) {
+          const sample = unitId === 'light' && lightReflections[id]?.[number];
+          Object.assign(row[sid], sample || { learned, question });
+        }
       }
     }
     classes[classId] = { classId, loadedAt: base, members, uids, lessons, records, logs, problems: [] };

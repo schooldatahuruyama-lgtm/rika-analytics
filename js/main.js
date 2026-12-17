@@ -1,3 +1,4 @@
+import { createNotebook } from './notebook.js';
 import { CONFIG } from './config.js';
 import { createAuth } from './auth.js';
 import { createNet } from './net.js';
@@ -32,6 +33,7 @@ async function createSource() {
 }
 
 const source = await createSource();
+const notebook = createNotebook(source);
 const store = createStore({ source, analyze, config: CONFIG, now, setInterval, clearInterval });
 const root = document.getElementById('app');
 const views = { home, student, students, concept, growth, map, ai };
@@ -64,6 +66,7 @@ function draw() {
   const route = parseRoute(hash);
   const { status, analysis, year, classId, unitId, lessonId } = state;
   if (status !== 'ready') ai.clearSession(store);
+  if (status === 'signed-out' || status === 'not-teacher') notebook.clear();
   const sameGroup = previous && previous.status === status && previous.year === year
     && previous.classId === classId && previous.unitId === unitId && previous.lessonId === lessonId;
   const sameHash = previous?.hash === hash;
@@ -83,9 +86,17 @@ function draw() {
   }
   const last = trail.last();
   const back = last && { hash: last.hash, label: backLabel(last.hash, analysis.students) };
-  const ctx = { state, store, route, source, back, navigate,
+  const previousPrompt = samePage && root.querySelector('.prompt-results');
+  const ctx = { state, store, route, source, back, navigate, notebook, previousPrompt,
+    clearNotebook() {
+      notebook.clear();
+      previous = null;
+      draw();
+    },
     restore: restored?.view ?? (samePage ? views[route.name].snapshot?.(root) : undefined) };
-  const focusKey = document.activeElement?.dataset.focusKey;
+  const active = document.activeElement;
+  const focusKey = active?.dataset.focusKey;
+  const selection = samePage && active?.localName === 'textarea' && [active.selectionStart, active.selectionEnd];
   const openKeys = samePage || sameMap ? opened() : restored?.open;
   const main = shell.render(root, ctx);
   if (samePage && previous.analysis === analysis && status === 'ready') return;
@@ -93,6 +104,8 @@ function draw() {
   if (!samePage) clear(main);
   if (status === 'ready') views[route.name].render(main, ctx);
   else login.render(main, ctx);
+  // 更新で相談の対象が消えたら、古い疑問のまま送れないようにする。
+  if (previousPrompt && !previousPrompt.isConnected) document.body?.querySelector('.ai-preview')?.close();
   previous = { hash, name: route.name, status, year, classId, unitId, lessonId, mapUnit, analysis };
   for (const node of root.querySelectorAll('details')) {
     if (openKeys?.has(node.getAttribute('data-open-key'))) node.open = true;
@@ -100,6 +113,7 @@ function draw() {
   if (focusKey) {
     const target = [...root.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focusKey);
     target?.focus({ preventScroll: true });
+    if (selection) target?.setSelectionRange?.(...selection);
   }
   window.scrollTo(0, samePage || sameMap ? top : restored?.y ?? 0);
 }
@@ -111,6 +125,7 @@ window.addEventListener('storage', event => {
   // 削除の通知が届く前に同じ先生が入り直している場合もある。
   if (!source.demo && event.newValue === null) {
     ai.clearSession(store);
+    notebook.clear();
     previous = null;
   }
   store.refresh();

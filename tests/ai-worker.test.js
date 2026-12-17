@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CONFIG } from '../js/config.js';
 import { analyze } from '../js/analysis.js';
+import { buildPrompt } from '../js/views/notebook.js';
 import { createDemoSource } from '../js/demo/demo-source.js';
 import { PROBLEMS } from '../js/problem-data.js';
 import { CONCEPTS } from '../js/map-data.js';
@@ -553,4 +554,11 @@ test('予定と準備メモは許した欄だけを渡し、長すぎる文や�
     await fails({ payload: { ...body, data: { ...body.data, plan: text } } }, 400, 'bad', 0);
     await fails({ payload: { ...payload, data: { ...ask, memo: { ...memo, summary: [text] } } } }, 400, 'bad', 0);
   }
+});
+
+test('授業の疑問から作った発問の相談は既存の Worker の検証を通る', async () => {
+  const a = analyze({ index, classData, unitId: 'light', lessonId: 'lesson5', now });
+  const { data } = buildPrompt({ index, classData, analysis: a }, a.students[0].sid, 'どこに像ができる？');
+  const { status } = await send({ payload: { token, kind: 'ask', data } });
+  assert.equal(status, 200);
 });

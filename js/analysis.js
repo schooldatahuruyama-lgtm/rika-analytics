@@ -145,6 +145,7 @@ function supportReasons({ st, rs, unitScores, selfEval, history, lessonId, group
   if (before !== null && cur !== null && before - cur >= ins.dropPoints) {
     reasons.push(`この ${Math.round(ins.dropDays / 7)} 週間で点が ${before - cur} 下がりました`);
   }
+  const answerCount = reasons.length;
   const current = selfEval[st.sid]?.lessons.at(-1)?.level;
   const recent = (history[st.sid]?.lessons ?? []).filter(l => l.level !== undefined).slice(-ins.lowSelfEvalRun);
   const low = current !== undefined && current <= ins.lowSelfEvalLevel;
@@ -153,7 +154,8 @@ function supportReasons({ st, rs, unitScores, selfEval, history, lessonId, group
   } else if (lessonId && low) {
     reasons.push(`この授業の自己評価が ${current} です（${ins.lowSelfEvalLevel} 以下）`);
   }
-  return reasons;
+  const hasSelf = reasons.length > answerCount;
+  return { reasons, group: hasSelf ? (answerCount ? 'both' : 'self') : 'answers' };
 }
 
 // 手助けが要りそうな生徒と、未測定が多い生徒（support に入る生徒は unmeasuredMany に入れない）
@@ -164,8 +166,8 @@ function buildInsights({ students, concepts, cells, unitScores, selfEval, histor
   for (const st of students) {
     const rs = Object.values(cells[st.sid]);
     const unm = rs.filter(isUnmeasured).length;
-    const reasons = supportReasons({ st, rs, unitScores, selfEval, history, lessonId, grouped, keys, beforeDifficulty, beforeAt, config });
-    if (reasons.length) support.push({ sid: st.sid, label: st.label, reasons });
+    const { reasons, group } = supportReasons({ st, rs, unitScores, selfEval, history, lessonId, grouped, keys, beforeDifficulty, beforeAt, config });
+    if (reasons.length) support.push({ sid: st.sid, label: st.label, reasons, group });
     else if (concepts.length && (!st.usesRika || unm / rs.length >= ins.manyUnmeasuredRatio)) {
       unmeasuredMany.push({ sid: st.sid, label: st.label, measured: rs.length - unm, total: rs.length });
     }
